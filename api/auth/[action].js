@@ -11,7 +11,7 @@ import { allowed, normEmail, limitKey, validEmail, loginToken, readLogin, sessio
 /* Names of what is missing: for the server log only. Clients get `configured: false` and nothing more. */
 export function missingConfig() {
   const m = [];
-  if (!blobConfigured()) m.push('BLOB_READ_WRITE_TOKEN');
+  if (!blobConfigured()) m.push('BLOB_STORE_ID or BLOB_READ_WRITE_TOKEN');
   if (!goodSecret(process.env.SESSION_SECRET)) m.push('SESSION_SECRET');
   if (process.env.OWNER_KEY && !goodSecret(process.env.OWNER_KEY)) m.push('OWNER_KEY');
   if (!mailConfigured()) m.push('RESEND_API_KEY');

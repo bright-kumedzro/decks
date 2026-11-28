@@ -32,7 +32,7 @@ Rewrites in `vercel.json`: `/api/decks/:path*` to `/api/decks?__path=`, `/d/:id`
 
 | Name | Needed for |
 | --- | --- |
-| `BLOB_READ_WRITE_TOKEN` | Vercel Blob (public store). Server only. |
+| `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | Vercel Blob (public store). Connecting the store in the dashboard sets `BLOB_STORE_ID` (OIDC auth, no secret to copy); a classic read-write token also works. Server only. |
 | `SESSION_SECRET` | **32+ random characters**; signs sign-in links and sessions. Shorter values are refused. |
 | `OWNER_KEY` | **32+ random characters. Set it before the first publish and never rotate it.** Owner ids (stored with every deck) are derived from it, so rotating `SESSION_SECRET` does not orphan published decks. If unset it falls back to `SESSION_SECRET`, which then must never change either (a warning, not a migration: the product is pre-launch). |
 | `SESSION_SECRET_PREVIOUS` | Optional, 32+ characters. During a rotation of `SESSION_SECRET`, set it to the old value so existing sessions and sign-in links keep verifying; remove it after 30 days (the session lifetime). |
