@@ -1,10 +1,10 @@
-/* Owner sign-in by email link. me: GET. request: POST {email}. verify: POST {token} (GET only forwards to the /signin page,
+/* Owner sign-in by email link. me: GET. request: POST {email, deck?}. verify: POST {token} (GET only forwards to the /signin page,
    because mail scanners prefetch links). logout: POST (revokes every session issued so far).
    Responses never reveal whether an email is allowed, how long it took, or which settings are missing. */
 import { waitUntil } from '@vercel/functions';
 import { APP_URL, json, readBody, sameOrigin, rate, clientIp, goodSecret } from '../../lib/http.js';
 import { sendMail, mailConfigured } from '../../lib/mail.js';
-import { signInEmail } from '../../lib/emails.js';
+import { signInEmail, cleanDeckTitle } from '../../lib/emails.js';
 import { getStore, blobConfigured } from '../../lib/blob.js';
 import { allowed, normEmail, limitKey, validEmail, loginToken, readLogin, sessionCookie, clearCookie, getOwner, currentOwner, revokeSessions, signupOpen, ownerList, TOKEN_MINUTES } from '../../lib/auth.js';
 
@@ -47,7 +47,9 @@ async function request(req, res) {
   if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
   const missing = missingConfig();
   if (missing.length) { logMissing(missing); return json(res, 503, { error: 'unavailable', configured: false }); }
-  const email = normEmail(readBody(req, 1000)?.email);
+  const body = readBody(req, 1000);
+  const email = normEmail(body?.email);
+  const deck = cleanDeckTitle(body?.deck);   // optional: only names what is being published in the email; same work whether or not it is given
   if (!validEmail(email)) return json(res, 400, { error: 'email' });
   // limits count every attempt, allowed or not, so the answer never depends on who is on the list
   if (!rate('e:' + limitKey(email), 5, 3600_000) || !rate('i:' + clientIp(req), 20, 3600_000)) return json(res, 429, { error: 'slow down' });
@@ -57,7 +59,7 @@ async function request(req, res) {
   const link = `${APP_URL()}/signin?token=${token}`;   // a page, not the API: opening it consumes nothing
   const work = (async () => {
     if (!ok) return;
-    try { await sendMail({ to: email, ...signInEmail({ link, minutes: TOKEN_MINUTES }) }); } catch (e) { console.error('mail error', e?.message); }
+    try { await sendMail({ to: email, ...signInEmail({ link, minutes: TOKEN_MINUTES, deck }) }); } catch (e) { console.error('mail error', e?.message); }
   })();
   waitUntil(work);
   json(res, 200, { ok: true });

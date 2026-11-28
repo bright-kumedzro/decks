@@ -101,3 +101,10 @@ Slides stay on the device until you publish. The only third party the pages talk
 ## Light and dark theme
 
 `public/css/theme.css` holds the tokens (light default; the dark values are Decks' original look). `public/theme.js` is loaded synchronously in the `<head>` of every page (external, so the CSP stays free of inline script): it sets `data-theme` on `<html>` from `localStorage["theme"]` or, with no saved choice, from the system setting, and follows the system live until the sun/moon switch is clicked. Slides, the editor stage and the present/viewer letterbox are never themed (cinema stays dark); the viewer's controls and badge are. Each illustration has a dark recolour (`public/img/illustrations/*.svg`) and a light original (`light/*.svg`); both `<img>` are lazy and CSS shows the right one. `npm run contrast` checks WCAG AA for every token pair in both themes (also part of `npm test`).
+
+## Publish, sign-in and sharing flow
+
+- Publish asks for an email, then the dialog waits: the sign-in link, opened in any tab of the same browser, tells the waiting tab (BroadcastChannel `decks-auth`, `storage` event as fallback, a 3 s poll as last resort) and publishing continues by itself. The sign-in page says "your deck is publishing in your other Decks tab", or, if no tab answers (phone, other browser), where to go instead.
+- `POST /api/auth/request` accepts an optional `deck` title (80 characters, control characters stripped, escaped in the email). No user image is ever put in the sign-in email.
+- The first successful publish of a deck emails the owner a "Your deck is live" message with the cover card (max 10 per owner per hour). Updates send nothing.
+- Share dialog: copy link, Open, native Share, and "Share by email" (`POST /api/decks/:id/share`, up to 10 addresses per send, 30 recipients/hour and 100/day per owner, 100/hour across everyone, one email per recipient, Reply-To is the owner). Recipients are never stored on the server or in Blob; the editor keeps a local "Shared with" list in IndexedDB with the deck.

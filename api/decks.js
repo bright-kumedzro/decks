@@ -4,20 +4,28 @@
      PUT    /api/decks/:id/asset/:aid       raw image body (<= 4 MB, <= 4096 px) -> { url }
      PUT    /api/decks/:id                  { deck } validate + publish      -> { id, url, bytes }
      DELETE /api/decks/:id                  remove the deck, its images and its index entry
+     POST   /api/decks/:id/share            { emails, note? } email the link to up to 10 people (published decks only) -> { accepted, rejected }
    Every route needs a signed-in owner (a session issued before their last logout is refused), and edit/delete only works for
    the owner recorded in the deck's meta.json (a keyed hash of the email, never the address). Storage layout in Blob:
      decks/<id>/meta.json   decks/<id>/deck.json   decks/<id>/a/<aid>.<webp|jpg|png>   (one file per asset id)
      owners/<ownerId>/<id>  an empty index entry, so an owner can always list and unpublish their decks
    Decks that were created but never published (a failed upload) are removed by /api/cleanup after 24 hours. */
 import { randomBytes } from 'node:crypto';
-import { json, readBody, sameOrigin, rate, clientIp, APP_URL } from '../lib/http.js';
-import { currentOwner } from '../lib/auth.js';
+import { json, readBody, sameOrigin, rate, spend, clientIp, APP_URL } from '../lib/http.js';
+import { currentOwner, normEmail, validEmail } from '../lib/auth.js';
+import { waitUntil } from '@vercel/functions';
 import { getStore } from '../lib/blob.js';
+import { sendMail, FROM_NOREPLY } from '../lib/mail.js';
+import { liveEmail, inviteEmail, cleanNote, viaName } from '../lib/emails.js';
 import { sanitizeDeck, sniffImage, LIMITS } from '../lib/deckfmt.js';
 
 const ID = /^[A-Za-z0-9_-]{16}$/;
 const AID = /^[a-z0-9]{3,24}$/;
 const MAX_DECKS = 200;
+export const LIVE_MAILS_PER_HOUR = 10;   // per owner: "your deck is live" emails, a backstop against a script publishing in a loop
+/* Sharing by email: recipients per send, per owner per hour and day, and across everyone per hour (so shares can never use up the
+   mail quota that sign-in needs). Counted per instance, like the other limits. */
+export const SHARE = { perSend: 10, ownerHour: 30, ownerDay: 100, globalHour: 100 };
 const deckUrl = (id) => `${APP_URL()}/d/${id}`;
 
 export default async function handler(req, res) {
@@ -46,6 +54,7 @@ export default async function handler(req, res) {
     if (!meta || meta.owner !== owner.id) return json(res, 404, { error: 'not found' });   // someone else's deck looks the same as no deck
 
     if (kind === 'asset' && m === 'PUT') return await putAsset(store, id, aid, req, res, owner);
+    if (kind === 'share' && m === 'POST') return await share(store, id, meta, req, res, owner);
     if (!kind && m === 'PUT') return await publish(store, id, meta, req, res, owner);
     if (!kind && m === 'DELETE') {
       const files = await store.list(`decks/${id}/`);
@@ -93,7 +102,49 @@ async function publish(store, id, meta, req, res, owner) {
   await store.put(`decks/${id}/deck.json`, JSON.stringify(deck), { contentType: 'application/json', cache: 60 });
   await store.put(`decks/${id}/meta.json`, JSON.stringify({ ...meta, published: Date.now() }), { contentType: 'application/json', cache: 60 });
   await store.del(stale.map((f) => f.pathname));
-  return json(res, 200, { id, url: deckUrl(id), bytes });
+  json(res, 200, { id, url: deckUrl(id), bytes });
+  // the first publish only (meta.published was unset): tell the owner where it lives. After the response, so it never slows publishing.
+  if (!meta.published && rate('m:' + owner.id, LIVE_MAILS_PER_HOUR, 3600_000)) {
+    const cover = deck.og && deck.assets[deck.og]?.url;   // already checked to be one of this deck's own images
+    const work = sendMail({ to: owner.email, ...liveEmail({ title: deck.title, slides: deck.slides.length, url: deckUrl(id), cover }) }).catch((e) => console.error('mail error', e?.message));
+    waitUntil(work);
+    await work;   // locally (no Vercel runtime) this keeps the work attached to the request; the response is already sent
+  }
+}
+
+/* POST /api/decks/:id/share { emails: [..], note? } -> { accepted: [..], rejected: n }. One email per recipient, sent after the response.
+   Nothing about recipients is stored anywhere (the browser keeps its own "shared with" list) and no address is logged. */
+async function share(store, id, meta, req, res, owner) {
+  if (!meta.published) return json(res, 409, { error: 'Publish the deck first.' });
+  if (!rate('s:' + owner.id, 30, 3600_000) || !rate('si:' + clientIp(req), 60, 3600_000)) return json(res, 429, { error: 'slow down' });
+  const body = readBody(req, 4000);
+  if (!body || !Array.isArray(body.emails)) return json(res, 400, { error: 'Add at least one email address.' });
+  if (body.emails.length > SHARE.perSend * 3) return json(res, 400, { error: `Share with up to ${SHARE.perSend} people at a time.` });
+  const seen = new Set(), accepted = []; let rejected = 0;
+  for (const raw of body.emails) {
+    const e = typeof raw === 'string' ? normEmail(raw) : '';
+    if (!e || !validEmail(e) || /[\u0000-\u001f\u007f]/.test(e)) { rejected++; continue; }
+    if (seen.has(e)) continue;   // a repeat is not an error, it just counts once
+    seen.add(e); accepted.push(e);
+  }
+  if (!accepted.length) return json(res, 400, { error: 'Those do not look like email addresses.' });
+  if (accepted.length > SHARE.perSend) return json(res, 400, { error: `Share with up to ${SHARE.perSend} people at a time.` });
+  if (!spend([['sh:' + owner.id, SHARE.ownerHour, 3600_000], ['sd:' + owner.id, SHARE.ownerDay, 86400_000], ['sg', SHARE.globalHour, 3600_000]], accepted.length)) return json(res, 429, { error: 'You have shared a lot just now. Try again later.' });
+  let d = null; try { d = JSON.parse((await store.read(`decks/${id}/deck.json`, { fresh: true }))?.toString('utf8')); } catch {}
+  if (!d) return json(res, 409, { error: 'Publish the deck first.' });
+  const note = cleanNote(body.note), url = deckUrl(id);
+  const cover = d.og && d.assets?.[d.og]?.url;
+  const base = FROM_NOREPLY(), addr = /<([^<>\s]+)>/.exec(base)?.[1] || base;
+  const from = `${viaName(owner.email)} <${addr}>`;
+  json(res, 200, { accepted, rejected });
+  const work = (async () => {
+    for (const to of accepted) {
+      try { await sendMail({ to, from, replyTo: owner.email, ...inviteEmail({ owner: owner.email, title: d.title, slides: d.slides?.length || 0, url, cover, note }) }); }
+      catch (e) { console.error('share mail error', e?.message); }   // never the address
+    }
+  })();
+  waitUntil(work);
+  await work;   // locally this keeps the work attached to the request; the response is already sent
 }
 
 async function list(store, owner, res) {

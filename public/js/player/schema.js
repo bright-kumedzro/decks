@@ -79,6 +79,9 @@ export function cleanDeck(d, opts = {}) {
     if (p && typeof p === 'object' && /^[A-Za-z0-9_-]{16}$/.test(p.id) && cleanUrl(p.url)) {
       const pa = {}; for (const [k, v] of Object.entries(p.assets && typeof p.assets === 'object' ? p.assets : {})) if (ID.test(k) && cleanUrl(v)) pa[k] = v;
       clean.published = { id: p.id, url: cleanUrl(p.url), at: num(p.at, 0, 8.64e15, 0), assets: pa };
+      // who the owner emailed the link to: kept on this device only (never part of a published deck, so never uploaded)
+      const sw = (Array.isArray(p.sharedWith) ? p.sharedWith : []).filter((s) => s && typeof s.email === 'string' && s.email.length <= 254 && /^[^\s@<>"',;]+@[^\s@<>"',;]+$/.test(s.email)).slice(0, 200).map((s) => ({ email: s.email, at: num(s.at, 0, 8.64e15, 0) }));
+      if (sw.length) clean.published.sharedWith = sw;
     }
   } else {
     const used = new Set(slides.map((s) => s.asset).filter(Boolean).concat(og ? [og] : []));

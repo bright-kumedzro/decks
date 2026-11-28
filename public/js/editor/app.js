@@ -444,6 +444,7 @@ async function fillPublished() {
   if (!rows.length) return;
   for (const r of rows) ul.appendChild(el('li', {},
     el('span', { class: 'nm' }, el('b', { text: r.title }), el('span', { text: `${r.published ? 'Live' : 'Unfinished upload'} · ${new Date(r.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` })),
+    r.published && deck?.published?.id === r.id ? el('button', { class: 'btn sm', type: 'button', text: 'Share', 'aria-label': `Share ${r.title}`, onclick: () => { $('dlg-decks').close(); publish.open(); } }) : null,
     r.published ? el('a', { class: 'btn sm', href: r.url, target: '_blank', rel: 'noopener', text: 'Open', 'aria-label': `Open ${r.title}` }) : null,
     el('button', { class: 'btn sm danger', type: 'button', text: 'Unpublish', 'aria-label': `Unpublish ${r.title}`, onclick: async (ev) => { if (await publish.unpublish(r.id, `"${r.title}"`)) { ev.target.closest('li').remove(); if (!ul.children.length) sec.hidden = true; } } })));
   sec.hidden = false;

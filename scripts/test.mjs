@@ -310,6 +310,165 @@ try {
     ok(Math.abs(ta - tn) < 120 && Math.abs(ta2 - tn2) < 120, 'allowed and not-allowed answers take about the same time');
     ok(await waitFor(() => dev.mails.length >= m0 + 2, 3000) && dev.mails.slice(m0).every((m) => /example\.com$/.test(m.to) && !/nobody/.test(m.to)), 'the mail is still sent afterwards, only to allowed addresses');
     __setMailer(async (m) => { dev.mails.push({ ...m, at: Date.now() }); }); }
+  console.log('deck title in the sign-in email');
+  { const { cleanDeckTitle, signInEmail, liveEmail } = await import('../lib/emails.js');
+    const NUL = String.fromCharCode(0), BEL = String.fromCharCode(7), LS = String.fromCharCode(0x2028), SOH = String.fromCharCode(1);
+    ok(cleanDeckTitle(`  Q3${NUL} ${BEL}review\r\n${LS}plan  `) === 'Q3 review plan', 'control, line-break and separator characters become single spaces, ends trimmed');
+    ok([...cleanDeckTitle('x'.repeat(200))].length === 80 && [...cleanDeckTitle('😀'.repeat(100))].length === 80, 'at most 80 characters (counted as characters, emoji safe)');
+    ok(cleanDeckTitle(undefined) === '' && cleanDeckTitle(42) === '' && cleanDeckTitle({ a: 1 }) === '' && cleanDeckTitle(['x']) === '' && cleanDeckTitle('   ') === '', 'non-strings and blanks give no title');
+    ok(cleanDeckTitle('<b>x</b>') === '<b>x</b>', 'HTML is kept as text here and escaped where it is printed');
+    const hostile = '"><script>alert(1)</script><img src=x onerror=alert(2)>';
+    const si = signInEmail({ link: 'https://x.test/signin?token=abc', deck: hostile });
+    const imgs = (h) => (h.match(/<img\b/g) || []).length;
+    ok(!/<script/i.test(si.html) && !/<img src=x/i.test(si.html) && si.html.includes('&lt;script&gt;'), 'sign-in email: a hostile title is escaped');
+    ok(imgs(si.html) === 1 && /email-mark\.png/.test(si.html), 'sign-in email: the logo is the only image, never a user image');
+    ok(/Sign in to publish/.test(si.html) && /Expires in 15 minutes/.test(si.html) && /Works once/.test(si.html) && /What happens next/.test(si.html) && /Didn’t ask for this\?/.test(si.html) && /continues by itself/.test(si.html), 'sign-in email: headline, chips, next steps and the "didn\'t ask" panel');
+    ok(si.subject === 'Your sign-in link', 'sign-in subject stays plain (no title)');
+    const gen = signInEmail({ link: 'https://x.test/signin?token=abc' });
+    ok(!/Sign in to publish/.test(gen.html) && /Here’s your sign-in link/.test(gen.html), 'no title: the generic copy');
+    const L = 'https://x.test/d/' + 'A'.repeat(16);
+    ok(!/<script/i.test(liveEmail({ title: hostile, slides: 3, url: L, cover: 'https://s.test/x.jpg"><script>1</script>' }).html), 'live email: hostile title and cover URL are escaped');
+    ok(imgs(liveEmail({ title: 't', slides: 3, url: L, cover: 'https://s.test/og1.jpg' }).html) === 2 && imgs(liveEmail({ title: 't', slides: 3, url: L }).html) === 1, 'live email: logo + cover, or just the logo without a cover');
+    ok(!/javascript:/i.test(liveEmail({ title: 't', slides: 1, url: L, cover: 'javascript:alert(1)' }).html), 'live email: only http(s) covers are used');
+
+    __resetRate();
+    const post = async (b) => { const n = dev.mails.length; const r = await fetch(`${URL0}/api/auth/request`, { method: 'POST', headers: J, body: JSON.stringify(b) }); await waitFor(() => dev.mails.length > n); return [r, dev.mails[n]]; };
+    { const [r, m] = await post({ email: 'a@example.com', deck: `  Launch <b>plan</b>${SOH}  ` });
+      ok(r.status === 200 && m && /Sign in to publish\s*<br>“Launch &lt;b&gt;plan&lt;\/b&gt;”/.test(m.html) && /Sign in to publish “Launch <b>plan<\/b>”/.test(m.text), 'POST /request with a deck title: the email names it (escaped in HTML)'); }
+    { const [r, m] = await post({ email: 'a@example.com', deck: 'x'.repeat(500) });
+      ok(r.status === 200 && m && !m.html.includes('x'.repeat(81)) && m.html.includes('x'.repeat(80)), 'a long title is cut to 80 characters'); }
+    { const [r, m] = await post({ email: 'a@example.com', deck: { evil: 1 } });
+      ok(r.status === 200 && m && !/Sign in to publish/.test(m.html), 'a non-string title is ignored, the request still works'); }
+    { const [r, m] = await post({ email: 'a@example.com' });
+      ok(r.status === 200 && m && /Here’s your sign-in link/.test(m.html), 'no title: generic email'); }
+    { __resetRate(); const n = dev.mails.length; const r = await fetch(`${URL0}/api/auth/request`, { method: 'POST', headers: J, body: JSON.stringify({ email: 'stranger@example.com', deck: 'My secret deck' }) }); await sleep(200);
+      ok(r.status === 200 && dev.mails.length === n, 'off the allow list: same answer, no mail, the title is not sent anywhere'); }
+    { __resetRate();
+      const slow = async (m) => { await sleep(600); dev.mails.push({ ...m, at: Date.now() }); };
+      __setMailer(slow);
+      const time = async (email, deck) => { const t0 = performance.now(), r = await fetch(`${URL0}/api/auth/request`, { method: 'POST', headers: J, body: JSON.stringify({ email, deck }) }); await r.text(); return [performance.now() - t0, r.status]; };
+      const T = 'T'.repeat(80), [ta, sa] = await time('a@example.com', T), [tn, sn] = await time('nobody@example.com', T), [tb, sb] = await time('a@example.com', ('x' + NUL).repeat(100)), [tm] = await time('nobody@example.com');
+      ok(sa === 200 && sn === 200 && sb === 200 && [ta, tn, tb, tm].every((x) => x < 300) && Math.abs(ta - tn) < 120, `timing parity with a title present (${[ta, tn, tb, tm].map(Math.round)} ms, 600 ms mailer)`);
+      await sleep(1300);
+      __setMailer(async (m) => { dev.mails.push({ ...m, at: Date.now() }); }); } }
+
+  console.log('"your deck is live" email');
+  { __resetRate();
+    const who = await login('b@example.com');
+    const mk = async (title) => {
+      const made = await (await call(who, 'POST', '/api/decks', {})).json();
+      const a = await call(who, 'PUT', `/api/decks/${made.id}/asset/og1`, WEBP(), 'application/octet-stream'); const au = (await a.json()).url;
+      const dk = { title, og: 'og1', slides: [{ id: 's1', type: 'image', asset: 'og1', notes: 'TOP SECRET NOTE' }, { id: 's2', type: 'image', asset: 'og1', notes: 'ANOTHER SECRET' }], assets: { og1: { url: au, w: 10, h: 10 } } };
+      return { id: made.id, url: made.url, cover: au, dk };
+    };
+    const live = () => dev.mails.filter((m) => /^Your deck is live/.test(m.subject));
+    const before = live().length;
+    const d1 = await mk('Board <i>update</i>');
+    const r1 = await call(who, 'PUT', `/api/decks/${d1.id}`, { deck: d1.dk }); await r1.text();
+    const m1 = live().slice(before)[0];
+    ok(r1.status === 200 && m1 && m1.to === 'b@example.com', 'first publish: the owner gets the live email');
+    ok(m1.html.includes(`src="${d1.cover}"`) && m1.html.includes(`href="${d1.url}"`) && m1.text.includes(d1.url) && /alt="Board &lt;i&gt;update&lt;\/i&gt;"/.test(m1.html) && !/<i>update/.test(m1.html), 'it carries the cover image (linked to the deck), the /d/ link, and an escaped title');
+    ok(/Open your deck/.test(m1.html) && /2 slides/.test(m1.html) && /Unpublish/.test(m1.html) && /Bright Kumedzro/.test(m1.html) && /brightkumedzro\.com/.test(m1.html), 'title, slide count, primary button, how to unpublish, brand credit');
+    ok(!/SECRET/.test(m1.html + m1.text + m1.subject), 'no speaker notes in the email');
+    ok(!/Present it/.test(m1.html), 'no "Present it" link: the viewer has no present entry parameter');
+    ok(!/<img[^>]*width="1"|pixel/i.test(m1.html), 'no tracking pixel');
+    await call(who, 'PUT', `/api/decks/${d1.id}`, { deck: d1.dk }); await sleep(100);
+    await call(who, 'PUT', `/api/decks/${d1.id}`, { deck: { ...d1.dk, title: 'Board v2' } }); await sleep(100);
+    ok(live().length === before + 1, 'updates send no further email');
+    const mailsBefore = dev.mails.length, d2 = await mk('Second deck'); await call(who, 'PUT', `/api/decks/${d2.id}`, { deck: d2.dk });
+    ok(dev.mails.length === mailsBefore + 1 && live().length === before + 2, 'a different deck, published for the first time, does get one');
+    // a publish that fails validation sends nothing and does not count as the first publish
+    const d3 = await mk('Third'); const nm = dev.mails.length;
+    ok((await call(who, 'PUT', `/api/decks/${d3.id}`, { deck: { slides: 'x' } })).status === 400 && dev.mails.length === nm, 'a rejected publish sends no email');
+    ok((await call(who, 'PUT', `/api/decks/${d3.id}`, { deck: d3.dk })).status === 200 && live().length === before + 3, '...and the later successful first publish still does');
+    // slow mailer: the publish response does not wait for it
+    __setMailer(async (m) => { await sleep(700); dev.mails.push({ ...m, at: Date.now() }); });
+    const d4 = await mk('Fourth'); const ts = performance.now(); const r4 = await call(who, 'PUT', `/api/decks/${d4.id}`, { deck: d4.dk }); await r4.text(); const took = performance.now() - ts;
+    ok(r4.status === 200 && took < 500, `publish does not wait for the mailer (${Math.round(took)} ms with a 700 ms mailer)`);
+    await sleep(900); __setMailer(async (m) => { dev.mails.push({ ...m, at: Date.now() }); });
+    // per-owner hourly cap
+    const { LIVE_MAILS_PER_HOUR: CAP } = await import('../api/decks.js');
+    __resetRate(); const c0 = live().length;
+    for (let i = 0; i < CAP + 3; i++) { const d = await mk('Cap ' + i); await call(who, 'PUT', `/api/decks/${d.id}`, { deck: d.dk }); }
+    ok(live().length - c0 === CAP, `at most ${CAP} live emails per owner per hour (${live().length - c0} sent for ${CAP + 3} first publishes)`);
+    __resetRate();
+    const hostileLive = live().find((m) => m.to === 'a@example.com');
+    ok(hostileLive && !/<script/i.test(hostileLive.html) && hostileLive.html.includes('&lt;script&gt;'), 'the earlier test deck with a script in its title: escaped in the live email too');
+  }
+
+  console.log('share by email');
+  { const { inviteEmail, cleanNote, viaName } = await import('../lib/emails.js');
+    const { SHARE } = await import('../api/decks.js');
+    const imgs = (h) => (h.match(/<img\b/g) || []).length;
+    const bad = '"><script>alert(1)</script>';
+    const ie = inviteEmail({ owner: 'o' + bad + '@x.com', title: 'T' + bad, slides: 4, url: 'https://x.test/d/' + 'A'.repeat(16), cover: 'https://s.test/og.jpg', note: 'Hi <b>there</b>\nsecond line' + bad });
+    ok(!/<script/i.test(ie.html) && !/<b>there/.test(ie.html) && ie.html.includes('&lt;b&gt;there&lt;/b&gt;') && imgs(ie.html) === 2, 'invite email: hostile owner, title and note are escaped; logo + cover only');
+    ok(/shared a deck with you/.test(ie.html) && /Open the deck/.test(ie.html) && /4 slides/.test(ie.html) && /You got this because/.test(ie.html) && /brightkumedzro\.com/.test(ie.html) && /Reply to this email/.test(ie.text), 'invite email: headline, button, count, footer, plain-text part');
+    { const h = inviteEmail({ owner: 'o@x.com', title: 't', slides: 1, url: 'https://x.test/d/x' }).html; ok(imgs(h) === 1 && !/border-left:3px/.test(h), 'invite email: no cover and no note are simply left out'); }
+    ok(cleanNote('a'.repeat(400)).length === 280 && cleanNote('x\r\n\r\n\r\n\r\ny' + String.fromCharCode(0)) === 'x\n\ny' && cleanNote(5) === '', 'note: 280 characters, line breaks kept (max two in a row), control characters dropped');
+    ok(viaName('bright.k@example.com') === 'bright.k via Decks' && viaName('a"<b>\r\n@x.com') === 'a b via Decks' && viaName('') === 'Someone via Decks' && !/["<>\r\n]/.test(viaName('x"y<z>\r\n@q.com')), 'From display name is sanitised');
+
+    __resetRate();
+    const who = await login('b@example.com'), other = await login('a@example.com');
+    const mk = async (publish = true) => {
+      const made = await (await call(who, 'POST', '/api/decks', {})).json();
+      const au = (await (await call(who, 'PUT', `/api/decks/${made.id}/asset/og1`, WEBP(), 'application/octet-stream')).json()).url;
+      const dk = { title: 'Share me', og: 'og1', slides: [{ id: 's1', type: 'image', asset: 'og1', notes: 'PRIVATE NOTE' }], assets: { og1: { url: au, w: 10, h: 10 } } };
+      if (publish) await call(who, 'PUT', `/api/decks/${made.id}`, { deck: dk });
+      return { ...made, cover: au };
+    };
+    const D = await mk(), U = await mk(false);
+    const logs = []; const origErr = console.error; console.error = (...a) => { logs.push(a.join(' ')); origErr(...a); };
+    const share = (w, d, body, extra = {}) => fetch(`${URL0}/api/decks/${d.id}/share`, { method: 'POST', headers: { ...J, ...(w ? { Cookie: w.cookie } : {}), ...extra }, body: JSON.stringify(body) });
+    const invites = () => dev.mails.filter((m) => / shared a deck with you/.test(m.subject));
+    const i0 = invites().length;
+
+    ok((await share(null, D, { emails: ['p@example.org'] })).status === 401, 'signed-out share refused');
+    ok((await share(other, D, { emails: ['p@example.org'] })).status === 404, "someone else's deck: refused, looks like no deck");
+    ok((await share(who, U, { emails: ['p@example.org'] })).status === 409, 'an unpublished deck cannot be shared');
+    ok((await fetch(`${URL0}/api/decks/${D.id}/share`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: who.cookie }, body: '{"emails":["p@example.org"]}' })).status === 403 && (await share(who, D, { emails: ['p@example.org'] }, { Origin: 'https://evil.com' })).status === 403, 'CSRF: missing or foreign Origin refused');
+    ok((await share(who, D, { emails: 'p@example.org' })).status === 400 && (await share(who, D, {})).status === 400 && (await share(who, D, { emails: [] })).status === 400, 'emails must be a non-empty list');
+    ok(invites().length === i0, 'none of those sent anything');
+
+    const hostile = ['a@b.com\r\nBcc: spy@evil.com', 'x@y.org\nSubject: hi', '<script>@x.org', 'two@x.org,three@x.org', 'sp ace@x.org', 'no-at', 7, null, { a: 1 }, 'q@x.org\u0000'];
+    { const r = await share(who, D, { emails: hostile }); ok(r.status === 400 && invites().length === i0, 'header-injection and malformed addresses: all rejected, nothing sent'); }
+    { const r = await share(who, D, { emails: ['Dup@Example.org', 'dup@example.org', ' dup@example.org ', 'bad\r\n@x.org', 'ok2@example.org'], note: 'Hello <i>you</i>\nsee page 3' + bad }), j = await r.json();
+      ok(r.status === 200 && JSON.stringify(j.accepted) === '["dup@example.org","ok2@example.org"]' && j.rejected === 1, `duplicates collapse, case is ignored, bad ones are counted (${JSON.stringify(j)})`);
+      const got = invites().slice(i0);
+      ok(got.length === 2 && got.every((m) => !m.to.includes(',')) && JSON.stringify(got.map((m) => m.to)) === '["dup@example.org","ok2@example.org"]', 'one email per recipient, never a shared To line');
+      ok(got.every((m) => m.replyTo === 'b@example.com' && m.from === 'b via Decks <no-reply@brightkumedzro.com>'), 'Reply-To is the owner, From is "<owner> via Decks" on the no-reply address');
+      ok(got.every((m) => m.html.includes(`src="${D.cover}"`) && m.html.includes(`href="${D.url}"`) && m.text.includes(D.url) && m.html.includes('b@example.com') && m.html.includes('Open the deck')), 'each invite has the cover, the /d/ link and the owner');
+      ok(got.every((m) => m.html.includes('Hello &lt;i&gt;you&lt;/i&gt;') && !/<script/i.test(m.html) && !/PRIVATE NOTE/.test(m.html + m.text)), 'the note is escaped; no speaker notes');
+      ok(!JSON.stringify([...dev.store.files].map(([k, f]) => [k, f.body.toString()])).match(/dup@example|ok2@example/i), 'no recipient address is stored in Blob (paths or content)');
+      ok(!logs.join('\n').match(/dup@example|ok2@example|spy@evil/i), 'no recipient address in the server log'); }
+    { const r = await share(who, D, { emails: Array.from({ length: 11 }, (_, i) => `n${i}@example.org`) }); ok(r.status === 400 && (await r.json()).error.includes('10'), 'more than 10 in one send refused'); }
+    { const r = await share(who, D, { emails: Array.from({ length: 31 }, (_, i) => `n${i}@example.org`) }); ok(r.status === 400, 'a huge list is refused outright'); }
+    { const r = await share(who, D, { emails: Array.from({ length: 10 }, (_, i) => `t${i}@example.org`) }); ok(r.status === 200 && invites().length === i0 + 12, '10 at once is fine'); }
+
+    __resetRate();
+    { let sent = 0, last = 0;
+      for (let i = 0; i < 4; i++) { const r = await share(who, D, { emails: Array.from({ length: 10 }, (_, k) => `c${i}${k}@example.org`) }); last = r.status; if (r.status === 200) sent += 10; }
+      ok(sent === SHARE.ownerHour && last === 429, `per-owner hourly cap: ${SHARE.ownerHour} recipients, then 429 (sent ${sent})`); }
+    __resetRate();
+    { const { spend } = await import('../lib/http.js');
+      ok(spend([['t', 5, 1000]], 3) && !spend([['t', 5, 1000]], 3) && spend([['t', 5, 1000]], 2) && !spend([['t', 5, 1000], ['u', 99, 1000]], 1), 'spend(): all-or-nothing against every budget');
+      __resetRate();
+      for (let i = 0; i < 4; i++) spend([['sd:' + 'x', 100, 86400_000]], 25);
+      ok(!spend([['sd:x', 100, 86400_000]], 1), 'a daily budget refuses once spent'); }
+    __resetRate();
+    { // global hourly cap: spent by other owners, it blocks this one too, so sign-in keeps its quota
+      const { spend } = await import('../lib/http.js');
+      ok(spend([['sg', SHARE.globalHour - 5, 3600_000]], SHARE.globalHour - 5), 'other owners used up almost the global hour');
+      const r = await share(who, D, { emails: Array.from({ length: 6 }, (_, k) => `g${k}@example.org`) }); ok(r.status === 429, 'the global hourly cap refuses a share that would exceed it');
+      const r2 = await share(who, D, { emails: ['g1@example.org'] }); ok(r2.status === 200, 'while a smaller one still fits'); }
+    __resetRate();
+    { __setMailer(async (m) => { await sleep(600); dev.mails.push({ ...m, at: Date.now() }); });
+      const t0 = performance.now(), r = await share(who, D, { emails: ['s1@example.org', 's2@example.org'] }); await r.text(); const took = performance.now() - t0;
+      ok(r.status === 200 && took < 400, `the share response does not wait for the mailer (${Math.round(took)} ms, 2 x 600 ms)`);
+      await sleep(1500); __setMailer(async (m) => { dev.mails.push({ ...m, at: Date.now() }); }); }
+    { const o = await call(who, 'DELETE', `/api/decks/${D.id}`); ok(o.status === 200 && (await share(who, D, { emails: ['p@example.org'] })).status === 404, 'an unpublished (deleted) deck cannot be shared'); }
+    console.error = origErr; __resetRate();
+  }
 } finally { await dev.close(); }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
