@@ -15,7 +15,7 @@
     },
     {
       "source": "/e/:id",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ],
   "schedules": {
