@@ -4,7 +4,7 @@ Upload the slides you already have (a PDF from PowerPoint, Keynote, Google Slide
 
 **Try first, sign in to save.** Anyone can import and edit on their own device with no account. Signing in (an emailed 6-digit code or link, no password) moves those decks into the account: private by default, on every device you sign in on, shared by email as *Can view* or *Can edit*, or by *Anyone with the link can view*. Decks are stored as Yjs documents (so Phase B, live co-editing, only adds a transport and presence). See `SECURITY.md` for the access model.
 
-Plain static HTML/CSS/ES modules plus six Vercel functions (deck API, viewer, image route, sign-in, daily cleanup) on Neon Postgres and Vercel Blob. The only build step is `npm run build`, which bundles Yjs into `public/vendor/yjs/doc.js` (committed).
+Plain static HTML/CSS/ES modules plus six Vercel functions (deck API, viewer, image route, sign-in, daily cleanup) on Neon Postgres and Vercel Blob. The only build step is `npm run build:yjs`, which bundles Yjs into `public/vendor/yjs/doc.js` (committed).
 
 ```
 npm install
@@ -12,7 +12,7 @@ npm run make:pdfs     # test PDFs in out/ (needs Chrome + ../holeshot puppeteer-
 npm run dev           # http://localhost:3100, mimics Vercel routing; PGlite (Postgres), in-memory Blob stores and a logged mailer
 npm test              # unit + API + authorisation matrix tests on PGlite (no browser)
 npm run e2e           # Chrome end-to-end, screenshots in out/shots (no network needed: PDF.js and Reveal are self-hosted)
-npm run build         # bundle Yjs + y-indexeddb + the deck mapping into public/vendor/yjs/doc.js (commit the result)
+npm run build:yjs         # bundle Yjs + y-indexeddb + the deck mapping into public/vendor/yjs/doc.js (commit the result)
 npm run vendor        # re-copy pdfjs-dist and @brightkumedzro/reveal from node_modules into public/vendor (commit the result)
 ```
 
