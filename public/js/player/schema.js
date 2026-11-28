@@ -7,12 +7,20 @@
      slides: [ { id, type: "image", asset, title?, hotspots: [{x,y,w,h,url}] }
              | { id, type: "statement", lines: [], align, size, theme? }
              | { id, type: <anything else> }   (a future type: kept as an empty slide the player skips)
-       each slide also: transition: {effect, duration}, steps: [{kind: "zoom"|"spotlight", rect: {x,y,w,h}, label?}], notes? ] } */
+       each slide also: transition: {effect, duration 200..10000 ms, direction?}, notes?,
+       steps: [{kind: "zoom"|"spotlight"|"highlight"|"circle"|"arrow"|"blur"|"reveal"|"magnify", rect: {x,y,w,h}, label?}]
+       (a step of a kind this code does not know is kept, and the player skips it; statement slides can have steps too) ] } */
 export const LIMITS = { slides: 80, bytes: 40 * 1024 * 1024, json: 600 * 1024, asset: 4 * 1024 * 1024, lines: 12, steps: 24, hotspots: 60, notes: 5000 };
-export const EFFECTS = ['none', 'fade', 'fire', 'water', 'air', 'earth', 'lightning', 'frost', 'snow', 'clone', 'vortex', 'spiral', 'blade', 'storm', 'twister', 'magma', 'shuriken', 'curl', 'fold', 'draw'];
+export const EFFECTS = ['none', 'fade', 'push', 'slideover', 'wipe', 'zoomin', 'zoomout', 'flip', 'cube', 'iris', 'blinds', 'pixel',
+  'fire', 'water', 'air', 'earth', 'lightning', 'frost', 'snow', 'clone', 'vortex', 'spiral', 'blade', 'storm', 'twister', 'magma', 'shuriken', 'curl', 'fold', 'draw'];
+/* l/r/u/d = the way the picture travels; h/v = horizontal or vertical. The first entry is the default. */
+export const DIRECTIONS = { push: ['l', 'r', 'u', 'd'], slideover: ['l', 'r', 'u', 'd'], wipe: ['l', 'r', 'u', 'd'], flip: ['h', 'v'], cube: ['l', 'r'], blinds: ['h', 'v'] };
+export const STEP_KINDS = ['zoom', 'spotlight', 'highlight', 'circle', 'arrow', 'blur', 'reveal', 'magnify'];
+export const MAX_MS = 10000;
 export const FONT_NAMES = ['Plus Jakarta Sans', 'Fraunces', 'Space Grotesk', 'Instrument Serif'];
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
+const KIND = /^[a-z][a-z0-9_-]{0,23}$/;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const str = (s, n) => (typeof s === 'string' ? s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, n) : '');
 const num = (v, lo, hi, d = lo) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -54,8 +62,12 @@ export function cleanDeck(d, opts = {}) {
     const out = { id: ID.test(s.id) ? s.id : 's' + n, type: str(s.type, 20) };
     out.title = str(s.title, 140) || undefined;
     const t = s.transition;
-    out.transition = { effect: EFFECTS.includes(t?.effect) ? t.effect : 'fade', duration: num(t?.duration, 200, 4000, 1300) };
-    out.steps = (Array.isArray(s.steps) ? s.steps : []).slice(0, LIMITS.steps).map((st) => ({ kind: st?.kind === 'spotlight' ? 'spotlight' : 'zoom', rect: rect(st?.rect), label: str(st?.label, 80) || undefined })).filter((st) => st.rect);
+    const effect = EFFECTS.includes(t?.effect) ? t.effect : 'fade';
+    out.transition = { effect, duration: num(t?.duration, 200, MAX_MS, 1300) };
+    if (DIRECTIONS[effect]) out.transition.direction = DIRECTIONS[effect].includes(t?.direction) ? t.direction : DIRECTIONS[effect][0];
+    // a kind from a newer version is kept (and skipped by the player); anything that is not a plain lowercase word is dropped
+    const kindOf = (k) => (k === undefined ? 'zoom' : STEP_KINDS.includes(k) ? k : typeof k === 'string' && KIND.test(k) ? k : null);
+    out.steps = (Array.isArray(s.steps) ? s.steps : []).slice(0, LIMITS.steps).map((st) => ({ kind: kindOf(st?.kind), rect: rect(st?.rect), label: str(st?.label, 80) || undefined })).filter((st) => st.rect && st.kind);
     if (opts.local) out.notes = str(s.notes, LIMITS.notes);
     if (out.type === 'image') {
       if (!assets[s.asset]) throw bad(`Slide ${n + 1} is missing its image.`);
@@ -66,7 +78,6 @@ export function cleanDeck(d, opts = {}) {
       out.align = s.align === 'center' ? 'center' : 'left';
       out.size = ['m', 'l', 'xl'].includes(s.size) ? s.size : 'l';
       if (s.theme) out.theme = theme(s.theme);
-      out.steps = [];
     } else out.steps = [];
     return out;
   });

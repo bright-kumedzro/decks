@@ -50,6 +50,11 @@
 .dk-idle .dk-badge { opacity: 0; }
 .dk-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 999px; background: var(--chrome-bg, rgba(12, 12, 12, .78)); backdrop-filter: blur(10px); transition: opacity .3s; z-index: 3; }
 .dk-idle .dk-bar { opacity: 0; pointer-events: none; }
+.dk-exit { position: absolute; left: 14px; top: 14px; z-index: 3; appearance: none; border: 0; border-radius: 999px; padding: 0 16px; height: 40px; background: var(--chrome-bg, rgba(12, 12, 12, .78)); color: var(--chrome-ink, #f4f4f5); font: 600 13px 'Plus Jakarta Sans', system-ui, sans-serif; cursor: pointer; backdrop-filter: blur(10px); transition: opacity .3s; }
+.dk-exit:hover { background: var(--chrome-hover, rgba(255, 255, 255, .12)); }
+.dk-exit:focus-visible { outline: 3px solid #33adff; outline-offset: 2px; }
+.dk-idle .dk-exit { opacity: 0; pointer-events: none; }
+.dk-exit:focus-visible, .dk-idle .dk-exit:focus-visible { opacity: 1; pointer-events: auto; }
 .dk-bar:focus-within { opacity: 1; pointer-events: auto; }
 .dk-bar button { appearance: none; border: 0; background: transparent; color: var(--chrome-ink, #f4f4f5); font: 600 13px 'Plus Jakarta Sans', system-ui, sans-serif; padding: 0 14px; height: 40px; min-width: 40px; border-radius: 999px; cursor: pointer; }
 .dk-bar button:hover { background: var(--chrome-hover, rgba(255, 255, 255, .12)); }
@@ -66,3 +71,42 @@
 @media (prefers-reduced-motion: reduce) { .dk-ln, .dk-cap, .dk-spot, .dk-blank, .dk-prog { transition: none !important; } }
 .dk-hs:hover::after, .dk-hs:focus-visible::after { content: attr(data-url); position: absolute; left: 0; top: calc(100% + 6px); max-width: 60vw; padding: .35em .8em; border-radius: 999px; background: rgba(12, 12, 12, .92); color: #f4f4f5; font: 600 calc(var(--u) * 2) 'Plus Jakarta Sans', system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; z-index: 5; }
 .dk-bar button { white-space: nowrap; }
+
+/* Transitions drawn by fx2.js (push, slide over, wipe, zoom, flip, cube, iris, blinds) */
+.dk-xp { position: absolute; inset: 0; }
+.dk-persp { perspective: 1800px; }
+.dk-3d { transform-style: preserve-3d; }
+.dk-xl { position: absolute; inset: 0; overflow: hidden; background: #000; }
+.dk-face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+
+/* Focus kinds drawn by focus.js: highlight, circle, arrow, blur, reveal, magnify. Positions are percentages of the stage. */
+.dk-fsl, .dk-fs { position: absolute; inset: 0; pointer-events: none; }
+.dk-fs > * { position: absolute; }
+.dk-hl-m, .dk-hl-n { position: absolute; inset: 0; border-radius: calc(var(--u, 8px) * .5) calc(var(--u, 8px) * .9); background: var(--hl, #33adff); clip-path: inset(0 100% 0 0); transition: clip-path .75s cubic-bezier(.65, 0, .3, 1); }
+.dk-hl-m { mix-blend-mode: multiply; opacity: .62; transform: rotate(-.5deg); }
+.dk-hl-n { opacity: .2; transform: rotate(-.5deg); }
+.dk-hl.on > * { clip-path: inset(0 0 0 0); }
+.dk-svg { left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.dk-ink { fill: none; stroke: var(--hl, #33adff); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; filter: drop-shadow(0 0 3px rgba(0, 0, 0, .45)); transition: opacity .3s, stroke-dashoffset 0s .3s; }
+.dk-ink2 { stroke-width: 4; }
+.on > .dk-ink, .on .dk-ink { opacity: 1; stroke-dashoffset: 0; transition: opacity .15s, stroke-dashoffset 1s cubic-bezier(.5, 0, .2, 1); }
+.on .dk-ink2 { opacity: .5; transition-delay: .3s; }
+.on .dk-ahead { transition: opacity .15s .6s, stroke-dashoffset .35s cubic-bezier(.5, 0, .2, 1) .6s; }
+.dk-blur { inset: 0; opacity: 0; -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); transition: opacity .5s ease, backdrop-filter .7s ease, -webkit-backdrop-filter .7s ease; }
+.dk-blur.on { opacity: 1; -webkit-backdrop-filter: blur(calc(var(--u, 8px) * 1.1)); backdrop-filter: blur(calc(var(--u, 8px) * 1.1)); }
+.dk-cover { background: var(--tone, #8d939e); border-radius: .4% / .7%; -webkit-backdrop-filter: blur(calc(var(--u, 8px) * .6)); backdrop-filter: blur(calc(var(--u, 8px) * .6)); opacity: 0; clip-path: inset(0 0 0 100%); transition: clip-path .9s cubic-bezier(.65, 0, .3, 1), opacity .5s ease .5s; }
+.dk-cover.on { opacity: 1; clip-path: inset(0 0 0 0); transition: clip-path .5s ease, opacity .4s ease; }
+.dk-lens { border-radius: 50%; overflow: hidden; opacity: 0; transform: scale(.7); background: #000; box-shadow: 0 0 0 calc(var(--u, 8px) * .4) rgba(255, 255, 255, .92), 0 calc(var(--u, 8px) * 1.4) calc(var(--u, 8px) * 4) rgba(0, 0, 0, .5); transition: opacity .35s, transform .55s cubic-bezier(.2, .8, .2, 1); }
+.dk-lens.on { opacity: 1; transform: none; }
+.dk-lensin { position: absolute; }
+.dk-lensin > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.dk-cap.tail { bottom: auto; transform: translate(-50%, -50%); max-width: 36%; }
+.dk-cap.tail.on { transform: translate(-50%, -50%); }
+.dk-nt, .dk-nt * { transition: none !important; }
+/* reduced motion: nothing sweeps or draws, things just fade */
+.dk-fs-rm .dk-hl-m, .dk-fs-rm .dk-hl-n { clip-path: none; opacity: 0; transition: opacity .25s; }
+.dk-fs-rm .dk-hl.on .dk-hl-m { opacity: .62; } .dk-fs-rm .dk-hl.on .dk-hl-n { opacity: .2; }
+.dk-fs-rm .dk-ink { stroke-dashoffset: 0; transition: opacity .25s; } .dk-fs-rm .on .dk-ink { transition: opacity .25s; } .dk-fs-rm .on .dk-ink2 { transition-delay: 0s; } .dk-fs-rm .on .dk-ahead { transition: opacity .25s; }
+.dk-fs-rm .dk-blur { transition: opacity .25s; -webkit-backdrop-filter: blur(calc(var(--u, 8px) * 1.1)); backdrop-filter: blur(calc(var(--u, 8px) * 1.1)); }
+.dk-fs-rm .dk-cover, .dk-fs-rm .dk-cover.on { clip-path: none; transition: opacity .25s; }
+.dk-fs-rm .dk-lens, .dk-fs-rm .dk-lens.on { transform: none; transition: opacity .25s; }

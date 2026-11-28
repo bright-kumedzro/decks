@@ -7,6 +7,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startDev } from './dev.mjs';
 import { themeSuite } from './e2e-theme.mjs';
+import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(resolve(root, '../holeshot/package.json'));
@@ -47,6 +48,11 @@ async function importPdf(page, file) {
   await page.waitForFunction(() => !document.getElementById('dlg-import').open && window.__editor.deck.slides.length > 0, { timeout: 120000 });
   await sleep(500);
 }
+/* helpers for the new editor chrome */
+export const setEffect = (page, name) => page.evaluate((n) => { const body = document.getElementById('fxp-body'); if (body.hidden) document.querySelector('.fxp .fxrow button').click(); document.querySelector('.fxt[data-effect="' + n + '"]').click(); }, name);
+export const openDecks = async (page) => { await page.evaluate(() => document.getElementById('title-btn').click()); await page.waitForSelector('.menu [role=menuitem]'); await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => /Your decks/.test(b.textContent)).click()); await page.waitForFunction(() => document.getElementById('dlg-decks').open); };
+const slideAct = (page, n, act) => page.evaluate((n, act) => document.querySelector('#strip .sl:nth-child(' + n + ') [aria-label^="' + act + '"]').click(), n, act);
+const insertMenu = async (page, n, item) => { await page.evaluate((n) => document.querySelector('#strip .sl:nth-child(' + n + ') .ins').click(), n); await page.waitForSelector('.menu [role=menuitem]'); await page.evaluate((item) => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes(item)).click(), item); };
 const deckOf = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.__editor.deck)));
 const idle = async (page) => { await page.bringToFront(); await page.waitForFunction(() => !document.querySelector('.dk-fx > *') && window.__player.state().busy === false, { timeout: 60000 }); await sleep(250); };
 const waitFor = async (f, ms = 5000) => { for (const t0 = Date.now(); Date.now() - t0 < ms && !f(); ) await sleep(50); };
@@ -107,9 +113,15 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' }); await ready(page);
     await integrity(page, 'reload straight after import', 10);
 
+    // a long transition: slide 7 pushes upward for 10 seconds (checked again after publishing)
+    await page.click('.sl:nth-child(7) .sl-btn');
+    await setEffect(page, 'push'); await page.click('.fxdir .dirb[data-dir=u]');
+    await page.focus('#tr-len'); await page.keyboard.press('End');
+    d = await deckOf(page);
+    ok(d.slides[6].transition.effect === 'push' && d.slides[6].transition.direction === 'u' && d.slides[6].transition.duration === 10000, 'slide 7: push, up, 10 s');
     // transition: slide 3 -> fire
     await page.click('.sl:nth-child(3) .sl-btn');
-    await page.select('#panel select', 'fire');
+    await setEffect(page, 'fire');
     d = await deckOf(page);
     ok(d.slides[2].transition.effect === 'fire', 'transition set to fire on slide 3');
     await page.click('.sl:nth-child(3) .sl-btn');
@@ -124,7 +136,7 @@ try {
     d = await deckOf(page);
     ok(d.slides[3].steps.length === 2, `two focus steps drawn (${d.slides[3].steps.length})`);
     // make the second one a spotlight via the panel
-    await page.evaluate(() => [...document.querySelectorAll('#steps .step')][1].querySelectorAll('.seg button')[1].click());
+    await page.evaluate(() => [...document.querySelectorAll('#steps .step')][1].querySelector('.kind[data-kind="spotlight"]').click());
     d = await deckOf(page);
     ok(d.slides[3].steps[1].kind === 'spotlight' && d.slides[3].steps[0].kind === 'zoom', 'step 2 is a spotlight, step 1 a zoom');
     await shot(page, '03-steps-editor');
@@ -148,7 +160,7 @@ try {
 
     // add a statement slide after slide 4
     await page.click('.sl:nth-child(4) .sl-btn');
-    await page.click('#btn-statement');
+    await insertMenu(page, 5, 'Statement slide');   // the + between slides 4 and 5
     await sleep(300);
     await page.evaluate(() => { const ta = document.querySelector('#panel textarea'); ta.value = 'Fonts are *personal*\nand now they are yours\nin one minute'; ta.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.evaluate(() => document.querySelectorAll('.preset')[3].click());
@@ -158,19 +170,19 @@ try {
     await shot(page, '04-statement-editor');
 
     // statement transition: storm, and slide 6 vortex
-    await page.select('#panel select', 'storm');
+    await setEffect(page, 'storm');
     // reorder by buttons: duplicate then move
-    await page.click('#sb-dup');
+    await slideAct(page, 5, 'Duplicate slide');
     d = await deckOf(page);
     ok(d.slides.length === 12 && d.slides[5].type === 'statement', 'duplicate works (12 slides)');
-    await page.click('#sb-up');
-    await page.click('#sb-del');
+    await page.focus('#strip .sl:nth-child(6) .sl-btn'); await page.keyboard.down('Alt'); await page.keyboard.press('ArrowUp'); await page.keyboard.up('Alt');
+    await slideAct(page, 5, 'Delete slide');
     d = await deckOf(page);
     ok(d.slides.length === 11, 'delete works (11 slides)');
     await page.evaluate(() => document.querySelector('#toast button')?.click());   // undo
     d = await deckOf(page);
     ok(d.slides.length === 12, 'undo delete restores the slide');
-    await page.click('#sb-del'); // back to 11, leaves the single statement
+    await slideAct(page, 5, 'Delete slide'); // back to 11, leaves the single statement
     // drag reorder in the strip: move slide 2 to position 4
     await page.evaluate(() => {
       const items = [...document.querySelectorAll('#strip .sl')], dt = new DataTransfer();
@@ -178,14 +190,15 @@ try {
       items[3].dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
       items[3].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     });
-    d = await deckOf(page);
-    ok(d.slides[3].title && /Ŋlɔ|Ŋ/.test(d.slides[3].title) === false, 'drag reorder moved a slide');
-    const beforeIds = d.slides.map((s) => s.id);
-    // undo the drag reorder through buttons for stable indices below (move back)
-    await page.click('.sl:nth-child(4) .sl-btn'); await page.click('#sb-up'); await page.click('#sb-up');
+    const dragged = await deckOf(page);
+    ok(dragged.slides[3].title && /Ŋlɔ|Ŋ/.test(dragged.slides[3].title) === false, 'drag reorder moved a slide');
+    ok(dragged.slides[2].id === d.slides[1].id, 'dropping on the top half of slide 4 puts the dragged slide just before it');
+    // put it back (move from its new place) for stable indices below
+    await page.evaluate(() => window.__editor.move(2, 1));
     d = await deckOf(page);
     ok(d.slides.length === 11, 'slide count stable after reorder');
-    await page.type('#title', ' · Test run');
+    await page.click('#title-btn'); await page.waitForSelector('.menu [role=menuitem]'); await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent === 'Rename').click());
+    await page.waitForFunction(() => !document.getElementById('title').hidden); await page.keyboard.press('End'); await page.keyboard.type(' · Test run'); await page.keyboard.press('Enter');
     await sleep(900);
     d = await deckOf(page);
     const savedTitle = d.title;
@@ -201,14 +214,14 @@ try {
     await integrity(page, 'after the editing steps and a reload', 11);
     await shot(page, '05-after-reload');
     // decks list
-    await page.click('#btn-decks'); await sleep(400);
+    await openDecks(page); await sleep(400);
     ok(await page.$$eval('#decklist li', (l) => l.length) >= 1, 'recent decks list shows the deck');
     await shot(page, '06-decks-dialog');
     await page.click('#dk-close');
     // new deck then back
-    await page.click('#btn-decks'); await page.click('#dk-new'); await sleep(300);
+    await openDecks(page); await page.click('#dk-new'); await sleep(300);
     ok(await page.$eval('#empty', (e) => !e.hidden), 'New deck gives an empty editor');
-    await page.click('#btn-decks'); await sleep(300);
+    await openDecks(page); await sleep(300);
     ok(await page.$$eval('#decklist li', (l) => l.length) >= 1, 'old deck still in the list');
     await page.evaluate(() => document.querySelector('#decklist li button').click());
     await sleep(800);
@@ -311,7 +324,6 @@ try {
     if (want('presenter') || !only) {
       console.log('presenter');
       const pop = new Promise((r) => page.browserContext().once('targetcreated', async (t) => r(await t.page())));
-      await page.evaluate(() => document.getElementById('btn-presenter')); // the button is behind the overlay while presenting; open directly
       const pv = await page.browserContext().newPage();
       await pv.setViewport({ width: 1180, height: 720 });
       pv.on('pageerror', (e) => console.log('  [pv pageerror]', e.message));
@@ -395,7 +407,7 @@ try {
     await waitFor(() => dev.mails.length >= 1);
     ok(dev.mails.length === 1 && /signin\?token=/.test(dev.mails[0].text), 'mocked mailer got the magic link');
     const link = dev.mails[0].text.match(/https?:\/\/\S+signin\?token=[\w.-]+/)[0];
-    ok(/Decks/.test(dev.mails[0].html) && /#33adff/.test(dev.mails[0].html), 'email is branded');
+    ok(/Decks/.test(dev.mails[0].html) && /#0c0c0c/.test(dev.mails[0].html) && /email-mark.png/.test(dev.mails[0].html), 'email is branded');
     // the dialog now says plainly what it is waiting for, and keeps the deck here
     const waitText = await page.$eval('#pub-body', (e) => e.textContent);
     ok(/Check your email and open the link/.test(waitText) && /Keep this tab open/.test(waitText) && /publishing continues here automatically/.test(waitText), 'dialog waits with plain instructions (keep this tab open, continues automatically)');
@@ -491,6 +503,7 @@ try {
     ok(files.some((f) => f.endsWith('/deck.json')) && files.filter((f) => /\/a\//.test(f)).length >= 11, `blob has deck.json and images (${files.length} files)`);
     const pubJson = JSON.parse(dev.store.files.get(files.find((f) => f.endsWith('/deck.json'))).body.toString());
     ok(!JSON.stringify(pubJson).includes('Open warm') && pubJson.slides.every((s) => !('notes' in s)), 'speaker notes are not published');
+    ok(pubJson.slides[7].transition.duration === 10000 && pubJson.slides[7].transition.effect === 'push' && pubJson.slides[7].transition.direction === 'u', 'a 10 s transition (with its direction) round-trips through publish');
     ok(!JSON.stringify([...dev.store.files.values()].map((f) => f.contentType === 'application/json' ? f.body.toString() : '')).includes('bright@example.com'), 'no email address stored in blob JSON');
 
     // public viewer
@@ -501,6 +514,7 @@ try {
     await v.page.goto(url, { waitUntil: 'networkidle2' }); await ready(v.page);
     await sleep(1000);
     await shot(v.page, '53-viewer');
+    ok(await v.page.evaluate(() => window.__player.list[7].transition.duration === 10000 && window.__player.list[7].transition.direction === 'u'), 'the public viewer receives the 10 s transition');
     ok(await v.page.$eval('.dk-badge', (a) => a.href === 'https://www.brightkumedzro.com/' && a.target === '_blank' && /noopener/.test(a.rel)), 'badge links to brightkumedzro.com in a new tab');
     ok(!/Storyset/.test(await v.page.evaluate(() => document.body.textContent)), 'no illustration credit on the normal viewer');
     const vst = () => v.page.evaluate(() => window.__player.state());
@@ -531,7 +545,7 @@ try {
     await pv.page.close();
 
     // the Decks dialog lists what is published, with Unpublish
-    await page.evaluate(() => document.getElementById('btn-decks').click()); await page.waitForFunction(() => !document.getElementById('pubsec').hidden, { timeout: 8000 });
+    await openDecks(page); await page.waitForFunction(() => !document.getElementById('pubsec').hidden, { timeout: 8000 });
     ok(await page.$eval('#publist', (u) => u.children.length === 1 && /Unpublish/.test(u.textContent) && !!u.querySelector('a[href*="/d/"]')), 'Decks dialog has a Published section with Open and Unpublish');
     await shot(page, '56-decks-dialog');
     await page.evaluate(() => document.getElementById('dk-close').click());
@@ -547,6 +561,15 @@ try {
     ok([...dev.store.files.keys()].filter((f) => /^(decks|owners)\//.test(f)).length === 0, 'unpublish deletes the images and the owner index entry from the store');
     // someone else cannot edit/delete: other owner id
     await page.close();
+  }
+
+  /* ---------------- editor chrome, focus kinds, transitions, phone, viewer ---------------- */
+  if (want('ui') || !only) {
+    const common = { browser, newPage, shot, ok, sleep, ready, dev, URL0, root };
+    const uctx = await uiSuite(common);
+    if (process.env.UI_PART !== 'viewer') await phoneSuite({ ...common, ctx: uctx });
+    await uctx.close();
+    if (process.env.UI_PART !== 'phone') await viewerSuite(common);
   }
 
   /* ---------------- missing config ---------------- */

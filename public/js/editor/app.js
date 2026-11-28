@@ -4,12 +4,15 @@ import { store, newDeck, rid, pendingWrites } from './store.js';
 import { pdfPages, MAX_PAGES } from './pdf.js';
 import { PRESETS, themeOf, loadFont } from '../player/themes.js';
 import { statementEl, drawStatement } from '../player/statement.js';
-import { PACKS, playTransition } from '../player/fx.js';
+import { playTransition } from '../player/fx.js';
 import { createPlayer, playable } from '../player/player.js';
 import { stageSync } from '../player/sync.js';
 import { initPublish } from './publish.js';
-import { cleanDeck } from '../player/schema.js';
+import { cleanDeck, STEP_KINDS } from '../player/schema.js';
 import { illo } from './illo.js';
+import { openMenu, closeMenu } from './menu.js';
+import { KIND_INFO, KIND_ORDER, NEW_KINDS, kindLabel } from './kinds.js';
+import { effectPicker, effectName } from './fxpicker.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -17,15 +20,29 @@ const el = (tag, props = {}, ...kids) => {
   for (const [k, v] of Object.entries(props)) {
     if (v == null || v === false) continue;
     if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-    else if (k in n && k !== 'list' && k !== 'draggable') n[k] = v; else n.setAttribute(k, v === true ? '' : v);
+    else if (k === 'draggable') n.draggable = !!v;
+    else if (k in n && k !== 'list') n[k] = v; else n.setAttribute(k, v === true ? '' : v);
   }
   n.append(...kids.flat().filter((x) => x != null && x !== false));
   return n;
 };
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const touchUi = () => matchMedia('(hover: none), (pointer: coarse)').matches;   // phones and tablets: no hover, so actions sit behind a button
+const horizontal = () => matchMedia('(max-width: 900px)').matches;               // the filmstrip runs sideways on small screens
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const EFFECT_NAMES = { none: 'None (cut)', fade: 'Fade' };
-const nice = (e) => EFFECT_NAMES[e] || e[0].toUpperCase() + e.slice(1);
+const nice = effectName;
+const svg = (body) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const ICON = {
+  dup: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>'),
+  del: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'),
+  more: svg('<circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  text: svg('<path d="M5 6h14M12 6v13M9 19h6"/>'),
+  pdf: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+  left: svg('<path d="M15 6l-6 6 6 6"/>'), right: svg('<path d="M9 6l6 6-6 6"/>'),
+  grip: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+  present: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 21h8M12 16v5"/>'),
+};
 
 let deck = null, sel = 0, selStep = -1, drawing = matchMedia('(pointer: fine)').matches, saveT = 0, saving = Promise.resolve();
 const blobs = new Map();   // asset id -> { blob, url }
@@ -57,8 +74,15 @@ function toast(msg, action) {
   const t = $('toast'); t.replaceChildren(msg, ...(action ? [' ', el('button', { class: 'btn sm', type: 'button', text: action.label, onclick: () => { action.run(); t.classList.remove('on'); } })] : []));
   t.style.pointerEvents = action ? 'auto' : 'none'; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), action ? 7000 : 3200);
 }
+/* a polite screen-reader message (the same words are fine to repeat, so clear first) */
+function announce(msg) { const a = $('announce'); a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 30); }
 
 /* ---------------- deck open / new ---------------- */
+function setTitleUI() {
+  const t = deck.title || 'Untitled deck';
+  $('title-text').textContent = t; $('title-btn').setAttribute('aria-label', `Deck menu: ${t}`); $('title-btn').title = t;
+  document.title = deck.title && deck.title !== 'Untitled deck' ? `${deck.title} · Decks` : 'Decks · present your slides like a launch film';
+}
 async function openDeck(raw) {
   let d;
   try { d = cleanDeck(raw, { local: true }); } catch (e) { problem('import-failed', 'That deck could not be opened', `Its saved data is malformed (${e.message}). It was left untouched.`); return false; }
@@ -75,7 +99,7 @@ async function openDeck(raw) {
     if (!used.has(aid)) { delete deck.assets[aid]; if (rec?.at && Date.now() - rec.at > 86400_000) await store.deleteAsset(deck.id, aid); }
   }
   const lost = deck.slides.filter((s) => s.type === 'image' && !blobs.has(s.asset)).length;
-  $('title').value = deck.title === 'Untitled deck' ? '' : deck.title;
+  $('title').value = deck.title === 'Untitled deck' ? '' : deck.title; setTitleUI();
   try { localStorage.setItem('decks:last', deck.id); } catch {}
   renderAll();
   if (lost) toast(`${lost} slide${lost === 1 ? ' has' : 's have'} lost ${lost === 1 ? 'its' : 'their'} image on this device. Re-import the PDF to restore ${lost === 1 ? 'it' : 'them'}.`);
@@ -86,12 +110,17 @@ const freshDeck = () => openDeck(newDeck());
 /* ---------------- rendering ---------------- */
 const cur = () => deck.slides[sel];
 const urlOf = (aid) => blobs.get(aid)?.url || '';
-const effectLabel = (sl, i) => (i === 0 ? '' : nice(sl.transition?.effect || 'fade'));
 
+function syncPublishBtn() {
+  const live = !!deck?.published?.at;
+  $('btn-publish').textContent = live ? 'Share' : 'Publish';
+  $('btn-publish').setAttribute('aria-label', live ? 'Share this deck (it is published)' : 'Publish this deck');
+}
 function renderAll() {
   const has = deck.slides.length > 0;
   $('empty').hidden = has; $('work').hidden = !has;
-  ['btn-present', 'btn-presenter', 'btn-publish'].forEach((id) => { $(id).disabled = !has; });
+  ['btn-present', 'btn-present-menu', 'btn-publish'].forEach((id) => { $(id).disabled = !has; });
+  syncPublishBtn();
   renderStrip(); renderStage(); renderPanel();
 }
 
@@ -105,35 +134,120 @@ function thumbFor(sl) {
   return c;
 }
 
-let dragFrom = -1;
+/* ---- the filmstrip: thumbnails with their own actions, "+" tiles to add, drag or Alt+arrows to reorder ---- */
+let dragFrom = -1, dropAt = -1, scrollRaf = 0, pointer = { x: 0, y: 0 };
+
+function slideLabel(sl, i) { return `Slide ${i + 1}${sl.title ? ': ' + sl.title : sl.type === 'statement' ? ': ' + (sl.lines?.[0] || 'statement').replace(/\*/g, '') : ''}`; }
+
 function renderStrip() {
   const list = $('strip'); list.replaceChildren();
+  const n = deck.slides.length;
   deck.slides.forEach((sl, i) => {
-    const label = `Slide ${i + 1}${sl.title ? ': ' + sl.title : sl.type === 'statement' ? ': ' + (sl.lines?.[0] || 'statement').replace(/\*/g, '') : ''}`;
     const badges = [];
     if (i > 0 && sl.transition?.effect && sl.transition.effect !== 'none') badges.push(el('span', { class: 'sl-b', text: nice(sl.transition.effect) }));
     if (sl.steps?.length) badges.push(el('span', { class: 'sl-b', text: `${sl.steps.length} focus` }));
-    const btn = el('button', { class: 'sl-btn', type: 'button', 'aria-label': label, onclick: () => select(i) },
+    const btn = el('button', { class: 'sl-btn', type: 'button', 'aria-label': slideLabel(sl, i), onclick: () => { if (!touchDragged) select(i); } },
       el('span', { class: 'sl-thumb' }, thumbFor(sl)),
       el('span', { class: 'sl-meta' }, el('span', { class: 'sl-n', text: i + 1 }), el('span', { class: 'sl-t', text: sl.title || (sl.type === 'statement' ? (sl.lines?.[0] || '').replace(/\*/g, '') : '') }), ...badges));
-    const li = el('li', { class: 'sl', draggable: true, 'aria-current': i === sel ? 'true' : null }, btn);
-    li.addEventListener('dragstart', (e) => { dragFrom = i; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); });
-    li.addEventListener('dragend', () => { li.classList.remove('dragging'); list.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over')); });
-    li.addEventListener('dragover', (e) => { if (dragFrom < 0) return; e.preventDefault(); li.classList.add('drag-over'); });
-    li.addEventListener('dragleave', () => li.classList.remove('drag-over'));
-    li.addEventListener('drop', (e) => { if (dragFrom < 0) return; e.preventDefault(); e.stopPropagation(); const f = dragFrom; dragFrom = -1; move(f, i); });
+    const li = el('li', { class: 'sl', draggable: !touchUi(), 'aria-current': i === sel ? 'true' : null }, btn,
+      el('span', { class: 'sl-grip', 'aria-hidden': 'true', title: 'Drag to reorder' }),
+      el('span', { class: 'sl-acts' },
+        iconBtn('dup', `Duplicate slide ${i + 1}`, () => dup(i)),
+        iconBtn('del', `Delete slide ${i + 1}`, () => del(i), 'danger')),
+      el('button', { class: 'sl-more ib', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Actions for slide ${i + 1}`, onclick: (e) => slideSheet(e.currentTarget, i) }),
+      el('button', { class: 'ins', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Add a slide before slide ${i + 1}`, title: 'Add a slide here', onclick: (e) => addMenu(e.currentTarget, i) }));
+    li.querySelector('.sl-grip').innerHTML = ICON.grip; li.querySelector('.sl-more').innerHTML = ICON.more; li.querySelector('.ins').innerHTML = `<span>${ICON.plus}</span>`;
+    li.addEventListener('dragstart', (e) => { dragFrom = i; li.classList.add('dragging'); list.classList.add('is-dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); scrollLoop(); });
+    li.addEventListener('dragend', endDrag);
+    li.addEventListener('dragover', (e) => { if (dragFrom < 0) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; pointer = { x: e.clientX, y: e.clientY }; showDrop(li, i, e.clientX, e.clientY); });
+    li.addEventListener('drop', (e) => { if (dragFrom < 0) return; e.preventDefault(); e.stopPropagation(); showDrop(li, i, e.clientX, e.clientY); dropNow(); });
+    li.addEventListener('contextmenu', (e) => { if (touchUi()) e.preventDefault(); });
+    touchDrag(li, i);
     list.appendChild(li);
   });
+  const add = el('li', { class: 'sl-add' }, el('button', { class: 'sl-addbtn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Add a slide at the end', onclick: (e) => addMenu(e.currentTarget, n) }, el('span', { class: 'plus' }), el('span', { class: 'lbl', text: 'Add slide' })));
+  add.querySelector('.plus').innerHTML = ICON.plus;
+  add.addEventListener('dragover', (e) => { if (dragFrom < 0) return; e.preventDefault(); pointer = { x: e.clientX, y: e.clientY }; clearDrop(); add.classList.add('drop-before'); dropAt = n; });
+  add.addEventListener('drop', (e) => { if (dragFrom < 0) return; e.preventDefault(); dropNow(); });
+  list.appendChild(add);
   list.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
+function iconBtn(kind, label, run, extra = '') {
+  const b = el('button', { class: 'ib ' + extra, type: 'button', 'aria-label': label, title: label.replace(/ slide \d+$/, ''), onclick: (e) => { e.stopPropagation(); run(); } });
+  b.innerHTML = ICON[kind]; return b;
+}
 
-const ro = new ResizeObserver(() => $('stage').style.setProperty('--u', $('stage').clientHeight / 100 + 'px'));
+function clearDrop() { $('strip').querySelectorAll('.drop-before, .drop-after').forEach((n) => n.classList.remove('drop-before', 'drop-after')); }
+function showDrop(li, i, x, y) {
+  const r = li.getBoundingClientRect(), after = horizontal() ? x > r.left + r.width / 2 : y > r.top + r.height / 2;
+  clearDrop(); li.classList.add(after ? 'drop-after' : 'drop-before'); dropAt = i + (after ? 1 : 0);
+}
+function dropNow() { const f = dragFrom, t = dropAt; endDrag(); if (f >= 0 && t >= 0) move(f, f < t ? t - 1 : t, 'drag'); }
+function endDrag() { dragFrom = -1; dropAt = -1; cancelAnimationFrame(scrollRaf); scrollRaf = 0; clearDrop(); $('strip').classList.remove('is-dragging'); $('strip').querySelectorAll('.dragging, .lifting').forEach((n) => n.classList.remove('dragging', 'lifting')); }
+/* scroll the filmstrip while a dragged slide is held near its edge */
+function scrollLoop() {
+  const box = horizontal() ? $('strip').parentElement : $('strip').parentElement, r = box.getBoundingClientRect(), h = horizontal(), edge = 56;
+  const step = () => {
+    if (dragFrom < 0) return;
+    const p = h ? pointer.x : pointer.y, lo = h ? r.left : r.top, hi = h ? r.right : r.bottom;
+    const v = p < lo + edge ? -Math.ceil((lo + edge - p) / 4) : p > hi - edge ? Math.ceil((p - (hi - edge)) / 4) : 0;
+    if (v) { if (h) box.scrollLeft += v; else box.scrollTop += v; }
+    scrollRaf = requestAnimationFrame(step);
+  };
+  scrollRaf = requestAnimationFrame(step);
+}
+
+/* Press and hold (about 0.4 s) a thumbnail on a phone, then drag it where it should go. */
+let touchDragged = false;
+function touchDrag(li, i) {
+  let timer = 0, on = false, sx = 0, sy = 0;
+  li.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || !touchUi() || e.target.closest('.sl-more')) return;
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; clearTimeout(timer);
+    timer = setTimeout(() => { on = true; dragFrom = i; li.classList.add('lifting'); $('strip').classList.add('is-dragging'); navigator.vibrate?.(12); pointer = { x: sx, y: sy }; scrollLoop(); announce(`Dragging slide ${i + 1}. Move your finger to a new place and let go.`); }, 400);
+  }, { passive: true });
+  li.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (!on) { if (Math.hypot(t.clientX - sx, t.clientY - sy) > 8) clearTimeout(timer); return; }
+    e.preventDefault(); pointer = { x: t.clientX, y: t.clientY };
+    const under = document.elementFromPoint(t.clientX, t.clientY)?.closest('.sl, .sl-add');
+    if (!under) return;
+    if (under.classList.contains('sl-add')) { clearDrop(); under.classList.add('drop-before'); dropAt = deck.slides.length; }
+    else showDrop(under, [...$('strip').children].indexOf(under), t.clientX, t.clientY);
+  }, { passive: false });
+  const end = (commit) => {
+    clearTimeout(timer); if (!on) return; on = false; touchDragged = true; setTimeout(() => { touchDragged = false; }, 400);
+    if (commit) dropNow(); else endDrag();
+  };
+  li.addEventListener('touchend', () => end(true)); li.addEventListener('touchcancel', () => end(false));
+}
+
+/* the menus that add a slide, and the phone sheet with the other slide actions */
+function addMenu(anchor, at) {
+  const n = deck.slides.length, srcIdx = clamp(at - 1, 0, n - 1);
+  openMenu(anchor, [
+    { label: 'Statement slide', icon: ICON.text, onSelect: () => addStatement(at) },
+    { label: 'Import PDF pages here', icon: ICON.pdf, onSelect: () => pickPdf({ at }) },
+    { label: 'Duplicate this slide', icon: ICON.dup, disabled: !n, onSelect: () => dup(srcIdx, at) },
+  ], { label: 'Add a slide', sheet: touchUi() });
+}
+function slideSheet(anchor, i) {
+  const n = deck.slides.length;
+  openMenu(anchor, [
+    { label: 'Duplicate', icon: ICON.dup, onSelect: () => dup(i) },
+    { label: 'Delete', icon: ICON.del, danger: true, onSelect: () => del(i) },
+    { label: 'Move left', icon: ICON.left, disabled: i === 0, onSelect: () => move(i, i - 1, 'sheet') },
+    { label: 'Move right', icon: ICON.right, disabled: i >= n - 1, onSelect: () => move(i, i + 1, 'sheet') },
+  ], { label: `Slide ${i + 1}`, sheet: true });
+}
+
+const ro = new ResizeObserver(() => { $('stage').style.setProperty('--u', $('stage').clientHeight / 100 + 'px'); previewFocus?.layout(); });
 ro.observe($('stage'));
 
 function renderStage() {
   const sl = cur(), content = $('content'), ov = $('ov');
+  stopPreview();
   content.replaceChildren(); ov.replaceChildren();
-  $('sb-up').disabled = sel === 0; $('sb-down').disabled = sel >= deck.slides.length - 1; $('sb-prev').disabled = sel === 0; $('sb-next').disabled = sel >= deck.slides.length - 1;
   if (!sl) return;
   if (sl.type === 'image' && !blobs.has(sl.asset)) {
     content.appendChild(el('div', { class: 'missing big', role: 'img', 'aria-label': 'Missing image' }, el('b', { text: "This slide's image is missing" }), el('span', { text: 'It is no longer stored on this device. Re-import the PDF to restore it, or delete this slide.' })));
@@ -144,21 +258,22 @@ function renderStage() {
   } else if (sl.type === 'statement') {
     const th = themeOf(deck, sl); loadFont(th.font);
     const s = statementEl(sl, th); s.querySelectorAll('.dk-ln').forEach((l) => l.classList.add('on')); content.appendChild(s);
-    ov.className = 'ov';
+    renderOverlay();
   }
   $('draw-hint').textContent = sl.type === 'image'
-    ? (drawing ? 'Drag on the slide to add a focus step. Zoom glides the camera in; spotlight dims everything else.' : 'Drawing is off. Press "Add step" in the panel, or turn drawing on, then drag on the slide.')
-    : 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it.';
+    ? (drawing ? 'Drag on the slide to add a focus step. Pick how it looks in the panel on the right.' : 'Drawing is off. Press "Add step" in the panel, or turn drawing on, then drag on the slide.')
+    : (drawing ? 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it. Drag on the slide to add a focus step after the lines.' : 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it.');
 }
 
 function renderOverlay() {
   const sl = cur(), ov = $('ov'); ov.replaceChildren();
-  ov.className = 'ov' + (drawing && sl.type === 'image' ? ' draw' : '');
+  ov.className = 'ov' + (drawing && (sl.type === 'image' || sl.type === 'statement') ? ' draw' : '');
   for (const h of sl.hotspots || []) ov.appendChild(el('div', { class: 'hs-mark', style: pos(h), title: h.url }));
   (sl.steps || []).forEach((st, k) => {
+    if (!STEP_KINDS.includes(st.kind)) return;   // a step from a newer version: kept in the deck, not shown here
     const b = el('button', {
-      type: 'button', class: `stepbox ${st.kind === 'spotlight' ? 'spot' : ''} ${k === selStep ? 'sel' : ''}`, style: pos(st.rect),
-      'aria-label': `Focus step ${k + 1}, ${st.kind}. Arrow keys move it, shift and arrows resize, Delete removes.`,
+      type: 'button', class: `stepbox k-${st.kind} ${st.kind === 'spotlight' ? 'spot' : ''} ${k === selStep ? 'sel' : ''}`, style: pos(st.rect),
+      'aria-label': `Focus step ${k + 1}, ${kindLabel(st.kind)}. Arrow keys move it, shift and arrows resize, Delete removes.`,
       onclick: (e) => { e.stopPropagation(); selectStep(k, false); },
       onkeydown: (e) => stepKey(e, k),
     }, el('b', { text: k + 1 }));
@@ -183,7 +298,7 @@ function stepKey(e, k) {
   const ov = $('ov'); let start = null, tmp = null;
   const norm = (e) => { const r = ov.getBoundingClientRect(); return { x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) }; };
   ov.addEventListener('pointerdown', (e) => {
-    if (!drawing || cur()?.type !== 'image' || e.target !== ov || e.button) return;
+    if (!drawing || !['image', 'statement'].includes(cur()?.type) || e.target !== ov || e.button) return;
     start = norm(e); ov.setPointerCapture(e.pointerId); tmp = el('div', { class: 'stepbox tmp', style: pos({ ...start, w: 0, h: 0 }) }); ov.appendChild(tmp);
   });
   ov.addEventListener('pointermove', (e) => {
@@ -198,10 +313,31 @@ function stepKey(e, k) {
   ov.addEventListener('pointerup', end); ov.addEventListener('pointercancel', () => { start = null; tmp?.remove(); });
 }
 
+/* A short live preview of a step kind on the stage (hover or pick a kind, or select a step). */
+let previewFocus = null, previewTok = 0, previewT = 0;
+function stopPreview() { previewTok++; clearTimeout(previewT); previewFocus?.destroy(); previewFocus = null; $('edfs').replaceChildren(); }
+async function previewStep(k, kind) {
+  stopPreview(); const tok = previewTok, sl = cur(), st = sl?.steps?.[k];
+  if (!st || !NEW_KINDS.includes(kind)) return;
+  const m = await import('../player/focus.js'); if (tok !== previewTok) return;
+  const step = { ...st, kind }, tones = await m.tones(sl.type === 'image' ? urlOf(sl.asset) : '', [step]); if (tok !== previewTok) return;
+  const host = $('edfs');
+  const f = previewFocus = m.createFocus(host, { reduced: reduced(), accent: themeOf(deck, sl).accent, source: () => $('content').firstElementChild });
+  f.build([step], sl.type === 'statement' ? [themeOf(deck, sl).bg] : tones);
+  const reveal = kind === 'reveal';
+  f.update(0, reveal ? -1 : -1, true); host.offsetWidth;
+  previewT = setTimeout(() => { f.update(reveal ? 1 : 0, reveal ? -1 : 0); previewT = setTimeout(() => { if (tok === previewTok) stopPreview(); }, reveal ? 2200 : 2800); }, 450);
+}
+
 /* ---------------- the side panel ---------------- */
 const field = (label, input) => el('label', { class: 'field' }, el('span', { text: label }), input);
 const seg = (opts, value, on) => el('div', { class: 'seg', role: 'group' }, ...opts.map(([v, t]) => el('button', { type: 'button', text: t, 'aria-pressed': String(v === value), onclick: (e) => { on(v); e.currentTarget.parentElement.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(opts[i][0] === v))); } })));
 const sec = (title, ...kids) => el('section', { class: 'sec' }, el('h2', { text: title }), ...kids);
+
+/* Transition length: a slider over a list of values with finer steps at the short end (0.2 to 10 s). */
+const MS = [...Array.from({ length: 9 }, (_, i) => 200 + i * 100), ...Array.from({ length: 10 }, (_, i) => 1200 + i * 200), ...Array.from({ length: 14 }, (_, i) => 3500 + i * 500)];
+const msIndex = (ms) => MS.reduce((b, v, i) => (Math.abs(v - ms) < Math.abs(MS[b] - ms) ? i : b), 0);
+const fmtS = (ms) => (Math.round(ms / 10) / 100).toString().replace(/^(\d+)$/, '$1.0') + ' s';
 
 function renderPanel() {
   const p = $('panel'); p.replaceChildren();
@@ -225,22 +361,25 @@ function renderPanel() {
 
   // transition
   const first = sel === 0, tr = sl.transition || (sl.transition = { effect: 'fade', duration: 1300 });
-  const select = el('select', { 'aria-label': 'Transition', disabled: first, onchange: (e) => { tr.effect = e.target.value; touch(); renderStrip(); range.disabled = ['none', 'fade'].includes(tr.effect); } },
-    el('option', { value: 'none', text: 'None (cut)' }), el('option', { value: 'fade', text: 'Fade' }),
-    ...Object.entries(PACKS).map(([pk, effs]) => el('optgroup', { label: pk[0].toUpperCase() + pk.slice(1) }, ...effs.map((e) => el('option', { value: e, text: nice(e) })))));
-  select.value = tr.effect;
-  const range = el('input', { type: 'range', min: 600, max: 3000, step: 100, value: tr.duration || 1300, 'aria-label': 'Transition length', disabled: first || ['none', 'fade'].includes(tr.effect), oninput: (e) => { tr.duration = +e.target.value; dur.textContent = (tr.duration / 1000).toFixed(1) + ' s'; touch(); } });
-  const dur = el('span', { class: 'muted small', text: ((tr.duration || 1300) / 1000).toFixed(1) + ' s' });
+  const range = el('input', { type: 'range', min: 0, max: MS.length - 1, step: 1, value: msIndex(tr.duration || 1300), 'aria-label': 'Transition length', disabled: first || tr.effect === 'none' });
+  const dur = el('output', { class: 'dur', text: fmtS(tr.duration || 1300), for: 'tr-len' }); range.id = 'tr-len';
+  range.setAttribute('aria-valuetext', fmtS(tr.duration || 1300));
+  range.oninput = () => { tr.duration = MS[+range.value]; dur.textContent = fmtS(tr.duration); range.setAttribute('aria-valuetext', dur.textContent); touch(); };
+  const picker = effectPicker({
+    effect: tr.effect, direction: tr.direction, disabled: first,
+    onChange: (effect, direction) => { tr.effect = effect; if (direction) tr.direction = direction; else delete tr.direction; range.disabled = effect === 'none'; touch(); renderStrip(); },
+  });
   p.appendChild(sec('Transition into this slide',
     first ? el('p', { class: 'muted small', text: 'The first slide has no slide before it. Select another slide to set how it arrives.' }) : null,
-    field('Effect', select), el('div', { class: 'field' }, el('span', { text: 'Length' }), el('div', { class: 'row' }, range, dur)),
+    picker.root,
+    el('div', { class: 'field' }, el('span', { text: 'Length' }), el('div', { class: 'row' }, range, dur)),
     el('button', { class: 'btn', type: 'button', id: 'btn-preview', text: 'Preview with previous slide', disabled: first, onclick: previewTransition }),
-    el('p', { class: 'muted small', text: 'Going back is always a quick fade. With reduced motion on, every transition is a crossfade.' })));
+    el('p', { class: 'muted small', text: 'Going back is always a quick fade. With reduced motion on, every transition is a short crossfade.' })));
 
-  if (sl.type === 'image') {
+  if (sl.type === 'image' || sl.type === 'statement') {
     const list = el('ol', { class: 'steps', id: 'steps' });
     p.appendChild(sec('Focus steps',
-      el('p', { class: 'muted small', text: 'Each advance moves to the next step, then back to the whole slide.' }),
+      el('p', { class: 'muted small', text: sl.type === 'statement' ? 'After the last line, each advance plays the next step.' : 'Each advance moves to the next step, then back to the whole slide.' }),
       el('div', { class: 'row' }, el('button', { class: 'btn sm', type: 'button', 'aria-pressed': String(drawing), text: 'Draw on slide', onclick: (e) => { drawing = !drawing; e.currentTarget.setAttribute('aria-pressed', String(drawing)); renderStage(); } }),
         el('button', { class: 'btn sm', type: 'button', text: 'Add step', onclick: () => addStep({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }) })), list));
     renderSteps();
@@ -254,15 +393,26 @@ function renderSteps() {
   const list = $('steps'); if (!list) return; const sl = cur(); list.replaceChildren();
   sl.steps = sl.steps || [];
   sl.steps.forEach((st, k) => {
-    const li = el('li', { class: 'step' + (k === selStep ? ' sel' : '') },
+    const known = STEP_KINDS.includes(st.kind);
+    const picker = known ? el('div', { class: 'kinds', role: 'group', 'aria-label': `How step ${k + 1} looks` }, ...KIND_ORDER.map((id) => {
+      const b = el('button', { type: 'button', class: 'kind', 'data-kind': id, 'aria-pressed': String(id === st.kind), title: KIND_INFO[id].tip,
+        onclick: () => { st.kind = id; touch(); renderSteps(); renderOverlay(); selectStep(k, false); previewStep(k, id); } },
+      el('span', { class: 'ki', 'aria-hidden': 'true' }), el('span', { class: 'kl', text: KIND_INFO[id].label }));
+      b.querySelector('.ki').innerHTML = KIND_INFO[id].icon;
+      b.addEventListener('pointerenter', () => { if (k === selStep) previewStep(k, id); });
+      b.addEventListener('focus', () => { if (k === selStep) previewStep(k, id); });
+      return b;
+    })) : null;
+    const li = el('li', { class: 'step' + (k === selStep ? ' sel' : '') + (known ? '' : ' unknown') },
       el('div', { class: 'head' },
-        el('span', { class: 'num' + (st.kind === 'spotlight' ? ' spot' : ''), text: k + 1 }),
-        seg([['zoom', 'Zoom'], ['spotlight', 'Spotlight']], st.kind, (v) => { st.kind = v; touch(); renderSteps(); renderOverlay(); }),
+        el('span', { class: 'num k-' + st.kind, text: k + 1 }),
+        el('span', { class: 'kname', text: known ? kindLabel(st.kind) : 'Unsupported step (kept)' }),
         el('span', { style: 'flex:1' }),
         el('button', { class: 'iconbtn', type: 'button', 'aria-label': `Move step ${k + 1} earlier`, disabled: k === 0, text: '↑', onclick: () => moveStep(k, k - 1) }),
         el('button', { class: 'iconbtn', type: 'button', 'aria-label': `Move step ${k + 1} later`, disabled: k === sl.steps.length - 1, text: '↓', onclick: () => moveStep(k, k + 1) }),
         el('button', { class: 'iconbtn', type: 'button', 'aria-label': `Delete step ${k + 1}`, text: '✕', onclick: () => delStep(k) })),
-      el('input', { type: 'text', value: st.label || '', placeholder: 'Caption (optional)', maxLength: 80, 'aria-label': `Caption for step ${k + 1}`, onfocus: () => selectStep(k, false), oninput: (e) => { st.label = e.target.value; touch(); } }));
+      picker,
+      known ? el('input', { type: 'text', value: st.label || '', placeholder: 'Caption (optional)', maxLength: 80, 'aria-label': `Caption for step ${k + 1}`, onfocus: () => selectStep(k, false), oninput: (e) => { st.label = e.target.value; touch(); } }) : null);
     li.addEventListener('click', () => { if (selStep !== k) selectStep(k, false); });
     list.appendChild(li);
   });
@@ -275,15 +425,22 @@ function refreshStatement() { renderStage(); clearTimeout(refT); refT = setTimeo
 
 /* ---------------- actions ---------------- */
 function select(i) { sel = clamp(i, 0, deck.slides.length - 1); selStep = -1; renderStrip(); renderStage(); renderPanel(); }
-function selectStep(k, rerender = true) { selStep = k; renderOverlay(); const items = $('steps')?.children; if (items) [...items].forEach((li, n) => li.classList.toggle('sel', n === k)); }
+function selectStep(k, rerender = true) {
+  const changed = selStep !== k; selStep = k; renderOverlay();
+  const items = $('steps')?.children; if (items) [...items].forEach((li, n) => li.classList.toggle('sel', n === k));
+  if (changed) { const st = cur().steps?.[k]; if (st && NEW_KINDS.includes(st.kind)) previewStep(k, st.kind); else stopPreview(); }
+}
 function addStep(rect) { const sl = cur(); sl.steps.push({ kind: 'zoom', rect }); selStep = sl.steps.length - 1; touch(); renderOverlay(); renderSteps(); renderStrip(); }
-function delStep(k) { cur().steps.splice(k, 1); selStep = -1; touch(); renderOverlay(); renderSteps(); renderStrip(); }
+function delStep(k) { cur().steps.splice(k, 1); selStep = -1; stopPreview(); touch(); renderOverlay(); renderSteps(); renderStrip(); }
 function moveStep(a, b) { const s = cur().steps; s.splice(b, 0, s.splice(a, 1)[0]); selStep = b; touch(); renderOverlay(); renderSteps(); }
 
-function move(a, b) {
+/* Move a slide. `how`: 'key' keeps the keyboard focus on it and tells screen readers. */
+function move(a, b, how) {
   if (a === b || a < 0 || b < 0 || b >= deck.slides.length) return;
   const [s] = deck.slides.splice(a, 1); deck.slides.splice(b, 0, s);
   sel = b; touch(); renderStrip(); renderStage(); renderPanel();
+  announce(`Slide ${a + 1} moved to position ${b + 1}`);
+  if (how === 'key') $('strip').children[b]?.querySelector('.sl-btn')?.focus({ preventScroll: true });
 }
 function addStatement(at = sel + 1) {
   if (!deck.slides.length) at = 0;
@@ -291,27 +448,84 @@ function addStatement(at = sel + 1) {
   deck.slides.splice(at, 0, sl); sel = at; selStep = -1; touch(); renderAll();
   $('panel').querySelector('textarea')?.focus();
 }
-function dup(i) {
-  const c = JSON.parse(JSON.stringify(deck.slides[i])); c.id = rid(); deck.slides.splice(i + 1, 0, c); sel = i + 1; touch(); renderAll();
+function dup(i, at = i + 1) {
+  const c = JSON.parse(JSON.stringify(deck.slides[i])); c.id = rid(); deck.slides.splice(at, 0, c); sel = at; touch(); renderAll();
 }
 function del(i) {
   const [gone] = deck.slides.splice(i, 1); sel = clamp(i, 0, deck.slides.length - 1); selStep = -1; touch(); renderAll();
   toast('Slide deleted', { label: 'Undo', run: () => { deck.slides.splice(i, 0, gone); sel = i; touch(); renderAll(); } });
 }
 
-$('sb-prev').onclick = () => select(sel - 1); $('sb-next').onclick = () => select(sel + 1);
-$('sb-up').onclick = () => move(sel, sel - 1); $('sb-down').onclick = () => move(sel, sel + 1);
-$('sb-dup').onclick = () => dup(sel); $('sb-del').onclick = () => del(sel);
-$('btn-statement').onclick = () => addStatement(); $('drop-statement').onclick = () => addStatement(0);
+$('drop-statement').onclick = () => addStatement(0);
+
+/* ---- top bar: the deck menu (title), rename, Present split ---- */
+let renameFrom = '';
+function startRename() {
+  const inp = $('title'); renameFrom = deck.title === 'Untitled deck' ? '' : deck.title;
+  inp.value = renameFrom; $('title-btn').hidden = true; inp.hidden = false; inp.focus(); inp.select();
+}
+function endRename(commit, refocus = true) {
+  const inp = $('title'); if (inp.hidden) return;
+  if (!commit) { deck.title = renameFrom || 'Untitled deck'; inp.value = renameFrom; touch(); }
+  inp.hidden = true; $('title-btn').hidden = false; setTitleUI();
+  if (refocus) $('title-btn').focus();
+}
 $('title').addEventListener('input', (e) => { deck.title = e.target.value.trim() || 'Untitled deck'; touch(); });
-document.addEventListener('keydown', (e) => {   // left/right pick the slide when you are not typing
-  if (!deck || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open], .present-root')) return;
-  if (e.target.closest?.('input,textarea,select,.stepbox,[contenteditable]')) return;
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { if (e.target.closest?.('.sl') || e.target === document.body) { e.preventDefault(); select(sel - 1); } }
-  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { if (e.target.closest?.('.sl') || e.target === document.body) { e.preventDefault(); select(sel + 1); } }
-  if (e.target.closest?.('.sl') && (e.key === 'Delete')) { e.preventDefault(); del(sel); }
-  if (e.target.closest?.('.sl') && e.altKey === false && e.shiftKey && e.key === 'ArrowUp') move(sel, sel - 1);
+$('title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); endRename(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endRename(false); } });
+$('title').addEventListener('blur', () => endRename(true, false));
+$('title-btn').onclick = (e) => openMenu(e.currentTarget, [
+  { label: 'Rename', onSelect: startRename },
+  { label: 'Your decks…', onSelect: showDecks },
+  { label: 'New deck', onSelect: async () => { await flush(); await freshDeck(); $('title-btn').focus(); } },
+  'sep',
+  { label: 'Import PDF as a new deck…', onSelect: () => pickPdf({ fresh: true }) },
+], { label: 'Deck' });
+$('btn-present-menu').onclick = (e) => openMenu(e.currentTarget, [{ label: 'Presenter view', hint: 'Opens a second window', icon: ICON.present, onSelect: presenterView }], { label: 'Present', align: 'end' });
+
+/* ---- keyboard ---- */
+const inField = (t) => t instanceof Element && t.closest('input,textarea,select,.stepbox,[contenteditable],[role=menu],[role=separator],[role=radiogroup],.panel,dialog');
+document.addEventListener('keydown', (e) => {
+  if (!deck || !deck.slides.length || e.ctrlKey || e.metaKey || document.querySelector('dialog[open], .present-root')) return;
+  const onStrip = e.target.closest?.('.sl, .sl-add');
+  // Alt + arrows moves the selected slide (up and down in the column, left and right in the sideways strip)
+  if (e.altKey && !e.shiftKey && (onStrip || e.target === document.body || e.target.closest?.('.ed-stage'))) {
+    const d = horizontal() ? { ArrowLeft: -1, ArrowRight: 1 }[e.key] : { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (d) { e.preventDefault(); move(sel, sel + d, 'key'); return; }
+  }
+  if (e.altKey || inField(e.target)) return;
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); select(sel - 1); if (onStrip) $('strip').children[sel]?.querySelector('.sl-btn')?.focus({ preventScroll: true }); }
+  else if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); select(sel + 1); if (onStrip) $('strip').children[sel]?.querySelector('.sl-btn')?.focus({ preventScroll: true }); }
+  else if (onStrip && e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); $('strip').children[sel]?.querySelector('.sl-btn')?.focus({ preventScroll: true }); }
+  else if (onStrip && e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); $('strip').children[sel]?.querySelector('.sl-btn')?.focus({ preventScroll: true }); }
+  else if (e.target.closest?.('.sl') && e.key === 'Delete') { e.preventDefault(); del(sel); }
 });
+
+/* ---- the settings pane: drag, or use the keyboard, to make it wider or narrower (desktop) ---- */
+{
+  const PANE = { min: 280, def: 310, key: 'decks:pane' }, r = $('resizer'), app = $('app');
+  const max = () => Math.max(PANE.min, Math.floor(Math.min(640, innerWidth * 0.5)));
+  const desktop = () => matchMedia('(min-width: 1024px)').matches;
+  let w = PANE.def;
+  const set = (v, save = false) => {
+    w = clamp(Math.round(v), PANE.min, max()); app.style.setProperty('--pane-w', w + 'px');
+    r.setAttribute('aria-valuenow', String(w)); r.setAttribute('aria-valuemin', String(PANE.min)); r.setAttribute('aria-valuemax', String(max()));
+    if (save) { try { localStorage.setItem(PANE.key, String(w)); } catch {} }
+  };
+  try { const v = +localStorage.getItem(PANE.key); if (Number.isFinite(v) && v > 0) w = v; } catch {}
+  set(w);
+  addEventListener('resize', () => set(w));
+  r.addEventListener('pointerdown', (e) => {
+    if (e.button || !desktop()) return; e.preventDefault(); r.setPointerCapture(e.pointerId); app.classList.add('resizing'); r.focus();
+    const move = (ev) => set(app.getBoundingClientRect().right - ev.clientX - 4);
+    const up = () => { r.removeEventListener('pointermove', move); r.removeEventListener('pointerup', up); r.removeEventListener('pointercancel', up); app.classList.remove('resizing'); set(w, true); };
+    r.addEventListener('pointermove', move); r.addEventListener('pointerup', up); r.addEventListener('pointercancel', up);
+  });
+  r.addEventListener('keydown', (e) => {
+    const v = { ArrowLeft: w + 16, ArrowRight: w - 16, Home: PANE.min, End: max() }[e.key];   // the handle sits on the pane's left edge: moving it left widens the pane
+    if (v === undefined) return; e.preventDefault(); e.stopPropagation(); set(v, true);
+  });
+  r.addEventListener('dblclick', () => { set(PANE.def); try { localStorage.removeItem(PANE.key); } catch {} });
+}
 
 /* ---------------- transition preview ---------------- */
 let previewing = false;
@@ -329,7 +543,7 @@ async function previewTransition() {
     const content = $('content'); const keep = [...content.childNodes];
     const stand = el('div', { class: 'ed-content' }); stand.append(el('img', { src: from instanceof HTMLImageElement ? from.src : from.toDataURL(), alt: '' }));
     content.replaceChildren(stand); $('ov').style.visibility = 'hidden';
-    const fx = playTransition($('edfx'), { effect: tr.effect, from, to, duration: tr.duration, reduced: reduced(), swap: () => content.replaceChildren(...keep) });
+    const fx = playTransition($('edfx'), { effect: tr.effect, direction: tr.direction, from, to, duration: tr.duration, reduced: reduced(), swap: () => content.replaceChildren(...keep) });
     await fx.done; content.replaceChildren(...keep);
   } catch (e) { console.warn('preview failed', e); renderStage(); }
   $('ov').style.visibility = ''; previewing = false; btn.disabled = false;
@@ -339,16 +553,32 @@ async function previewTransition() {
 let live = null;
 async function present(withPresenter) {
   if (live || !playable(deck).length) return;
-  await flush();
-  const root = el('div', { class: 'present-root', style: 'position:fixed;inset:0;z-index:400;background:#000' });
+  const root = el('div', { class: 'present-root', tabindex: '-1', style: 'position:fixed;inset:0;z-index:400;background:#000' });
   document.body.appendChild(root);
-  const wantFS = !!root.requestFullscreen;
-  if (wantFS) try { await root.requestFullscreen(); } catch {}
+  // fullscreen first, then the popup, both while the click is still fresh (the popup would take the activation away)
+  if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+  let popup = null;
+  if (withPresenter) {
+    popup = window.open(`/presenter?deck=${encodeURIComponent(deck.id)}`, 'decks-presenter', 'popup,width=1180,height=720');
+    if (!popup) toast('Presenter view was blocked. Allow pop-ups for this site, then choose Present, Presenter view again.');
+  }
+  // nothing under the overlay may keep keyboard focus: the editor goes inert while presenting
+  const under = [document.querySelector('.top'), $('app'), document.querySelector('.credits')].filter(Boolean);
+  under.forEach((n) => n.setAttribute('inert', ''));
+  document.activeElement?.blur?.();
+  const refocus = () => { if (live) root.focus({ preventScroll: true }); };
+  addEventListener('focus', refocus);
+  let pollT = 0;
+  if (popup) {
+    const gone = () => { clearInterval(pollT); if (live) { toast('Presenter view closed. Press Esc or the Exit button to leave the presentation.'); refocus(); } };
+    pollT = setInterval(() => { if (popup.closed) gone(); }, 1000);
+  }
+  await flush();
   let player = null;
-  const sync = stageSync(deck.id, { cmd: (...a) => player?.cmd(...a), state: () => player?.state() });
-    const close = () => {
-    if (!live) return; live = null; 
-    player.destroy(); sync.close(); root.remove(); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  const sync = stageSync(deck.id, { cmd: (...a) => player?.cmd(...a), state: () => player?.state() }, () => { clearInterval(pollT); if (live) { toast('Presenter view closed. Press Esc or the Exit button to leave the presentation.'); refocus(); } });
+  const close = () => {
+    if (!live) return; live = null; clearInterval(pollT); removeEventListener('focus', refocus);
+    player.destroy(); sync.close(); root.remove(); under.forEach((n) => n.removeAttribute('inert')); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     $('btn-present').focus();
   };
   const startAt = deck.slides.slice(0, sel).filter((s) => s.type === 'image' || s.type === 'statement').length;
@@ -357,37 +587,37 @@ async function present(withPresenter) {
   window.__player = player;
   await player.ready; root.focus();
 }
+function presenterView() { present(true); }
 $('btn-present').onclick = () => present();
-$('btn-presenter').onclick = () => {
-  window.open(`/presenter?deck=${encodeURIComponent(deck.id)}`, 'decks-presenter', 'popup,width=1180,height=720');
-  present();
-};
 
 /* ---------------- import ---------------- */
-let importing = false;
-async function importFile(file) {
+let importing = false, importMode = null;
+/* Ask for a PDF. mode: { at } puts the pages at that position, { fresh } makes a new deck for them, nothing appends. */
+function pickPdf(mode) { importMode = mode || null; $('file').click(); }
+async function importFile(file, mode = {}) {
   if (importing || !file) return;
   if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) { problem('import-failed', 'That is not a PDF', 'Export your slides as a PDF from PowerPoint, Keynote, Google Slides or Canva, then drop it here.'); return; }
   if (file.size > 120 * 1024 * 1024) { problem('too-many-pages', 'That PDF is too big', 'It is over 120 MB. Compress it, or split it into smaller decks, and try again.'); return; }
   importing = true;
-  if (!deck || (deck.slides.length === 0 && deck.title === 'Untitled deck')) { if (!deck) await freshDeck(); }
+  if (mode.fresh) { await flush(); await freshDeck(); }
+  else if (!deck) await freshDeck();
   const nice = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
-  if (deck.slides.length === 0 && (!deck.title || deck.title === 'Untitled deck')) { deck.title = nice.slice(0, 120) || 'Untitled deck'; $('title').value = deck.title; }
+  if (deck.slides.length === 0 && (!deck.title || deck.title === 'Untitled deck')) { deck.title = nice.slice(0, 120) || 'Untitled deck'; $('title').value = deck.title; setTitleUI(); }
   const dlg = $('dlg-import'), msg = $('imp-msg'), bar = $('imp-bar'), ac = new AbortController();
   $('imp-cancel').onclick = () => { ac.abort(); msg.textContent = 'Stopping…'; };
   msg.textContent = 'Loading the PDF reader…'; bar.value = 0; bar.removeAttribute('value'); dlg.showModal();
-  let tooMany = 0, added = 0, total = 0, at = deck.slides.length;
-  const had = deck.slides.length;
+  let tooMany = 0, added = 0, total = 0;
+  const had = deck.slides.length, base = mode.at == null ? had : clamp(mode.at, 0, had);
   try {
     for await (const pg of pdfPages(file, { signal: ac.signal, onTotal: (n, all) => { total = n; if (all > n) tooMany = all; } })) {
       const aid = rid();
       await store.putAsset(deck.id, aid, { blob: pg.blob, w: pg.w, h: pg.h });
       blobs.set(aid, { blob: pg.blob, url: URL.createObjectURL(pg.blob) });
       deck.assets[aid] = { w: pg.w, h: pg.h, type: pg.type, size: pg.blob.size };
-      deck.slides.push({ id: rid(), type: 'image', asset: aid, title: pg.title, hotspots: pg.hotspots, transition: { effect: 'fade', duration: 1000 }, steps: [], notes: '' });
+      deck.slides.splice(base + added, 0, { id: rid(), type: 'image', asset: aid, title: pg.title, hotspots: pg.hotspots, transition: { effect: 'fade', duration: 1000 }, steps: [], notes: '' });
       added++; bar.max = total; bar.value = pg.index; msg.textContent = `Page ${pg.index} of ${total}`;
       setSaved('Saving…');
-      if (added === 1) { $('empty').hidden = true; $('work').hidden = false; sel = at; renderAll(); } else if (added % 3 === 0) renderStrip();
+      if (added === 1) { $('empty').hidden = true; $('work').hidden = false; sel = base; renderAll(); } else if (added % 3 === 0) renderStrip();
       if (had === 0 && added === 1) deck.slides[0].transition.effect = 'none';
       await flush();   // the page's image is already committed (putAsset above); now the deck that points at it, so an interrupted import keeps every finished page
     }
@@ -401,8 +631,8 @@ async function importFile(file) {
     renderAll();
   } finally { dlg.close(); await flush(); importing = false; }
 }
-$('file').onchange = (e) => { importFile(e.target.files[0]); e.target.value = ''; };
-$('btn-import').onclick = () => $('file').click(); $('drop-choose').onclick = () => $('file').click();
+$('file').onchange = (e) => { const m = importMode; importMode = null; importFile(e.target.files[0], m || {}); e.target.value = ''; };
+$('drop-choose').onclick = () => pickPdf();
 {
   let depth = 0; const veil = $('veil');
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
@@ -446,14 +676,14 @@ async function fillPublished() {
     el('span', { class: 'nm' }, el('b', { text: r.title }), el('span', { text: `${r.published ? 'Live' : 'Unfinished upload'} · ${new Date(r.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` })),
     r.published && deck?.published?.id === r.id ? el('button', { class: 'btn sm', type: 'button', text: 'Share', 'aria-label': `Share ${r.title}`, onclick: () => { $('dlg-decks').close(); publish.open(); } }) : null,
     r.published ? el('a', { class: 'btn sm', href: r.url, target: '_blank', rel: 'noopener', text: 'Open', 'aria-label': `Open ${r.title}` }) : null,
-    el('button', { class: 'btn sm danger', type: 'button', text: 'Unpublish', 'aria-label': `Unpublish ${r.title}`, onclick: async (ev) => { if (await publish.unpublish(r.id, `"${r.title}"`)) { ev.target.closest('li').remove(); if (!ul.children.length) sec.hidden = true; } } })));
+    el('button', { class: 'btn sm danger', type: 'button', text: 'Unpublish', 'aria-label': `Unpublish ${r.title}`, onclick: async (ev) => { if (await publish.unpublish(r.id, `"${r.title}"`)) { ev.target.closest('li').remove(); if (!ul.children.length) sec.hidden = true; syncPublishBtn(); } } })));
   sec.hidden = false;
 }
-$('btn-decks').onclick = showDecks; $('dk-close').onclick = () => $('dlg-decks').close();
-$('dk-new').onclick = async () => { await flush(); $('dlg-decks').close(); await freshDeck(); $('title').focus(); };
+$('dk-close').onclick = () => $('dlg-decks').close();
+$('dk-new').onclick = async () => { await flush(); $('dlg-decks').close(); await freshDeck(); $('title-btn').focus(); };
 
 /* ---------------- publish ---------------- */
-const publish = initPublish({ getDeck: () => deck, blobs, save: flush, toast, urlOf });
+const publish = initPublish({ getDeck: () => deck, blobs, save: async () => { const r = await flush(); syncPublishBtn(); return r; }, toast, urlOf });
 $('btn-publish').onclick = () => publish.open();
 
 /* ---------------- boot ---------------- */
@@ -465,5 +695,5 @@ $('btn-publish').onclick = () => publish.open();
   } catch (e) { console.warn('storage unavailable', e); }
   if (!(start && await openDeck(start))) await freshDeck();
   document.documentElement.dataset.ready = '1';
-  window.__editor = { get deck() { return deck; }, select, present, flush };
+  window.__editor = { get deck() { return deck; }, select, present, flush, move, closeMenu };
 })();

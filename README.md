@@ -18,7 +18,8 @@ npm run vendor        # re-copy pdfjs-dist and @brightkumedzro/reveal from node_
 | Path | What |
 | --- | --- |
 | `public/index.html`, `js/editor/*` | The editor (PDF.js import, IndexedDB autosave, steps, statements, present, publish) |
-| `public/js/player/*`, `css/viewer.css` | The player, shared by the public viewer and present mode (about 14 KB gzipped, 35 KB raw) |
+| `public/js/player/*`, `css/viewer.css` | The player, shared by the public viewer and present mode (about 16 KB gzipped, JS and CSS together; `focus.js` and `fx2.js` are loaded only by decks that use them) |
+| `public/js/editor/{menu,kinds,fxpicker}.js` | Menus and bottom sheets, the focus-step kinds, the transition picker |
 | `public/js/player/schema.js` | The deck format and validator, shared by browser and server |
 | `public/presenter.html`, `js/presenter.js` | Presenter view (BroadcastChannel remote) |
 | `api/decks.js`, `api/d.js`, `api/auth/[action].js` | Publish API, public viewer page (og tags), sign-in |
@@ -64,6 +65,14 @@ In-function limits are per serverless instance and only blunt bursts. **At launc
 ## Deck format
 
 See the header of `public/js/player/schema.js`. Slide types today: `image`, `statement`. Unknown types are kept and skipped by the player, so `poll`, `qa`, `quiz`, `reactions`, `layout:*` can be added later.
+
+- **Transitions** (`slide.transition = { effect, duration, direction? }`): `none`, `fade`, the light ones (`push`, `slideover`, `wipe`, `zoomin`, `zoomout`, `flip`, `cube`, `iris`, `blinds`, `pixel`: CSS and one 2D canvas, no WebGL, in `fx2.js`) and the 18 Reveal effects (WebGL, with a crossfade fallback). `duration` is 200 to 10000 ms. `direction` is `l|r|u|d` (push, slideover, wipe), `h|v` (flip, blinds) or `l|r` (cube); a wrong value becomes the effect's default. An unknown effect is a fade.
+- **Focus steps** (`slide.steps = [{ kind, rect, label? }]`, on image and statement slides): `zoom`, `spotlight`, and in `focus.js` `highlight`, `circle`, `arrow`, `blur`, `reveal` (the box is covered until its step plays), `magnify`. A kind from a newer version is kept in the deck and skipped by the player. On a statement slide the steps play after the last line.
+- Reduced motion: every transition is a short crossfade; zoom shows a ring; highlight, circle, arrow, blur, reveal and magnify are shown at once with a short opacity change.
+
+## Editor shortcuts
+
+Arrow keys or PageUp/PageDown change slide (when focus is not in a field). Alt+Up/Down (Alt+Left/Right on the sideways filmstrip, small screens) moves the selected slide; Delete removes it (Undo in the toast). The filmstrip has a "+" between slides and at the end (statement slide, import PDF pages there, duplicate), thumbnails can be dragged, and on phones each thumbnail has a "..." sheet and a press-and-hold drag. The settings pane (desktop, 1024 px and up) resizes by dragging its left edge, or with the arrow keys (16 px), Home and End; double-click resets it; the width is remembered in this browser.
 
 ## Illustrations (Storyset): slots to fill
 

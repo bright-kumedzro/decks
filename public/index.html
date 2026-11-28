@@ -19,16 +19,15 @@
 
 <header class="top">
   <a class="brand" href="/" aria-label="Decks home"><i aria-hidden="true"></i>Decks</a>
-  <label class="title-wrap"><span class="sr">Deck title</span><input id="title" class="title" maxlength="120" placeholder="Untitled deck" autocomplete="off"></label>
+  <div class="title-wrap">
+    <button id="title-btn" class="title-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Deck menu: Untitled deck"><span id="title-text">Untitled deck</span><svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <input id="title" class="title" maxlength="120" placeholder="Untitled deck" autocomplete="off" aria-label="Deck title" hidden>
+  </div>
   <span id="saved" class="saved" role="status" aria-live="polite"></span>
   <nav class="actions" aria-label="Deck actions">
-    <button class="btn" id="btn-import" type="button">Import PDF</button>
-    <button class="btn" id="btn-statement" type="button">Add statement</button>
-    <button class="btn" id="btn-decks" type="button">Decks</button>
-    <button class="btn" id="btn-presenter" type="button">Presenter view</button>
-    <button class="btn" id="btn-publish" type="button">Publish</button>
-    <button class="btn primary" id="btn-present" type="button">Present</button>
     <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch theme"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    <button class="btn" id="btn-publish" type="button">Publish</button>
+    <div class="split"><button class="btn primary" id="btn-present" type="button">Present</button><button class="btn primary caret-btn" id="btn-present-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More ways to present"><svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div>
   </nav>
 </header>
 
@@ -46,17 +45,9 @@
       </div>
     </div>
     <div class="work" id="work" hidden>
-      <div class="slidebar" role="toolbar" aria-label="Slide actions">
-        <button class="btn sm" id="sb-prev" type="button">&larr; Previous</button>
-        <button class="btn sm" id="sb-next" type="button">Next &rarr;</button>
-        <span class="sb-sp"></span>
-        <button class="btn sm" id="sb-up" type="button">Move earlier</button>
-        <button class="btn sm" id="sb-down" type="button">Move later</button>
-        <button class="btn sm" id="sb-dup" type="button">Duplicate</button>
-        <button class="btn sm danger" id="sb-del" type="button">Delete</button>
-      </div>
       <div class="ed-stage" id="stage" tabindex="-1" aria-label="Selected slide">
         <div class="ed-content" id="content"></div>
+        <div class="dk-fs" id="edfs"></div>
         <div class="ov" id="ov"></div>
         <div class="dk-fx" id="edfx"></div>
       </div>
@@ -64,6 +55,7 @@
     </div>
   </main>
 
+  <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize the settings panel" aria-controls="panel" aria-valuemin="280" aria-valuemax="640" aria-valuenow="310" tabindex="0" title="Drag to resize. Double-click to reset."><i aria-hidden="true"></i></div>
   <aside class="panel" id="panel" aria-label="Slide settings"></aside>
 </div>
 
@@ -104,6 +96,7 @@
 
 <footer class="credits">Illustrations by <a href="https://storyset.com" target="_blank" rel="noopener">Storyset</a> &middot; Decks by <a href="https://www.brightkumedzro.com" target="_blank" rel="noopener">Bright Kumedzro</a></footer>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="sr" id="announce" role="status" aria-live="polite"></div>
 <script type="module" src="/js/editor/app.js"></script>
 </body>
 </html>

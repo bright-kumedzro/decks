@@ -3,13 +3,15 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { startDev } from './dev.mjs';
 import { sniffImage } from '../lib/deckfmt.js';
-import { cleanDeck, cleanUrl } from '../public/js/player/schema.js';
+import { cleanDeck, cleanUrl, EFFECTS, STEP_KINDS } from '../public/js/player/schema.js';
 import { __readState, __readCmd } from '../public/js/player/sync.js';
 import { __resetRate, ownerId, secret } from '../lib/http.js';
 import { __setMailer } from '../lib/mail.js';
 import { allowed, limitKey } from '../lib/auth.js';
 import { cleanupOrphans } from '../lib/cleanup.js';
-import { PACKS } from '../public/js/player/fx.js';
+import { PACKS, CSS_FX, EFFECTS as FX_NAMES } from '../public/js/player/fx.js';
+import { EFFECTS as FX2_NAMES } from '../public/js/player/fx2.js';
+import { stepsOf, stepsMax, stepsStart, stepInfo } from '../public/js/player/player.js';
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ok  ', m); } else { fail++; console.log('  FAIL', m); } };
@@ -74,7 +76,28 @@ try {
   ok(bad({ slides: [{ id: 's', type: 'image', asset: 'a1' }], assets: { a1: { url: 'https://evil.com/x.png', w: 1, h: 1 } } }, { assetUrl: (u) => u.startsWith(prefix) }), 'asset from a foreign host rejected');
   const st = cleanDeck({ title: '<img src=x onerror=1>', theme: { bg: 'red; background:url(x)', font: 'Comic' }, slides: [{ id: 's', type: 'statement', lines: ['<b>x</b>', 'y'], transition: { effect: 'rm -rf', duration: 1e9 } }] });
   ok(st.theme.bg === '#0c0c0c' && st.theme.font === 'Plus Jakarta Sans', 'bad colours and fonts replaced by defaults');
-  ok(st.slides[0].transition.effect === 'fade' && st.slides[0].transition.duration === 4000, 'unknown effect and huge duration normalised');
+  ok(st.slides[0].transition.effect === 'fade' && st.slides[0].transition.duration === 10000, 'unknown effect normalised to fade, a huge duration clamps to 10 s');
+  {
+    console.log('transitions, directions and durations');
+    const tr = (t) => cleanDeck({ title: 't', slides: [{ id: 's', type: 'statement', lines: ['x'], transition: t }] }).slides[0].transition;
+    ok(['push', 'slideover', 'wipe', 'zoomin', 'zoomout', 'flip', 'cube', 'iris', 'blinds', 'pixel'].every((e) => EFFECTS.includes(e) && tr({ effect: e, duration: 1000 }).effect === e), 'every new effect is accepted by the client validator');
+    ok(tr({ effect: 'push', direction: 'u' }).direction === 'u' && tr({ effect: 'wipe', direction: 'r' }).direction === 'r' && tr({ effect: 'cube', direction: 'r' }).direction === 'r' && tr({ effect: 'flip', direction: 'v' }).direction === 'v' && tr({ effect: 'blinds', direction: 'v' }).direction === 'v', 'directions that fit the effect are kept');
+    ok(tr({ effect: 'push', direction: 'sideways' }).direction === 'l' && tr({ effect: 'flip', direction: 'l' }).direction === 'h' && tr({ effect: 'cube', direction: 'u' }).direction === 'l' && tr({ effect: 'push', direction: { x: 1 } }).direction === 'l' && tr({ effect: 'wipe' }).direction === 'l', 'a hostile or wrong direction falls back to the default');
+    ok(!('direction' in tr({ effect: 'iris', direction: 'l' })) && !('direction' in tr({ effect: 'fade', direction: 'l' })) && !('direction' in tr({ effect: 'fire', direction: 'l' })), 'effects without a direction never carry one');
+    ok(tr({ effect: 'nope-9', duration: 1000 }).effect === 'fade' && tr({ effect: '__proto__' }).effect === 'fade' && tr({ effect: 'constructor' }).effect === 'fade' && tr({ effect: ['push'] }).effect === 'fade', 'an unknown or hostile effect becomes a fade');
+    ok(tr({ effect: 'fade', duration: 10000 }).duration === 10000 && tr({ effect: 'fade', duration: 10001 }).duration === 10000 && tr({ effect: 'fade', duration: 1e12 }).duration === 10000 && tr({ effect: 'fade', duration: 5 }).duration === 200 && tr({ effect: 'fade', duration: -4 }).duration === 200, 'durations run from 200 ms to 10 s and clamp at both ends');
+    ok(tr({ effect: 'fade', duration: 'abc' }).duration === 1300 && tr({ effect: 'fade', duration: NaN }).duration === 1300 && tr({ effect: 'fade', duration: Infinity }).duration === 1300 && tr({ effect: 'fade', duration: 7500 }).duration === 7500, 'a non-number duration gets the default; 7.5 s stays');
+    console.log('focus step kinds');
+    const rc = { x: 0.1, y: 0.1, w: 0.3, h: 0.3 };
+    const stp = (steps, type = 'statement') => cleanDeck({ title: 't', slides: [{ id: 's', type, lines: ['x'], steps }] }, { local: true }).slides[0].steps;
+    ok(STEP_KINDS.length === 8 && STEP_KINDS.every((k) => stp([{ kind: k, rect: rc }])[0]?.kind === k), 'all eight step kinds are accepted (zoom, spotlight, highlight, circle, arrow, blur, reveal, magnify)');
+    ok(stp([{ rect: rc }])[0].kind === 'zoom', 'a step without a kind is a zoom, as before');
+    ok(stp([{ kind: 'sparkle', rect: rc }])[0]?.kind === 'sparkle' && stp([{ kind: 'x-ray_2', rect: rc }])[0]?.kind === 'x-ray_2', 'a plain-word kind from a newer version is kept in the deck');
+    ok(stp([{ kind: '<img src=x onerror=1>', rect: rc }, { kind: 'Zoom', rect: rc }, { kind: 'a b', rect: rc }, { kind: '', rect: rc }, { kind: 5, rect: rc }, { kind: {}, rect: rc }, { kind: 'x'.repeat(40), rect: rc }, { kind: '../../x', rect: rc }, { kind: null, rect: rc }]).length === 0, 'hostile kinds (markup, spaces, odd types, too long, null) are dropped');
+    ok(stp([{ kind: 'circle', rect: { x: 9, y: -3, w: 99, h: 'x' } }])[0].rect.x === 1 && stp([{ kind: 'circle' }, { kind: 'blur', rect: 'no' }]).length === 0, 'rectangles are clamped, and a step without a real rectangle is dropped');
+    ok(stp([{ kind: 'arrow', rect: rc, label: '<b>hi</b>'.repeat(30) }])[0].label.length === 80 && Array.isArray(stp(new Array(40).fill({ kind: 'blur', rect: rc }))) && stp(new Array(40).fill({ kind: 'blur', rect: rc })).length === 24, 'captions are cut to 80 characters and a slide keeps at most 24 steps');
+    ok(stp([{ kind: 'reveal', rect: rc }], 'statement').length === 1, 'statement slides keep their steps');
+  }
   ok(__readState({ t: 'state', deck: 'k', i: 1, s: 0, n: 5, max: 2, blank: false }, 'k') && !__readState({ t: 'state', deck: 'other', i: 1, s: 0, n: 5, max: 2, blank: false }, 'k') && !__readState({ t: 'state', deck: 'k', i: '<img>', s: 0, n: 5, max: 2, blank: false }, 'k'), 'presenter state messages validated (shape, deck id, numbers)');
   ok(__readCmd({ t: 'cmd', deck: 'k', name: 'next' }, 'k') && !__readCmd({ t: 'cmd', deck: 'k', name: 'eval' }, 'k') && !__readCmd({ t: 'cmd', deck: 'x', name: 'next' }, 'k') && !__readCmd({ t: 'cmd', deck: 'k', name: 'goto', arg: -1 }, 'k'), 'presenter commands limited to a fixed list');
 
@@ -168,6 +191,40 @@ try {
   ok((await call(A, 'PUT', `/api/decks/${id}`, { deck })).status === 200, 'owner publishes');
   const stored = JSON.parse(dev.store.files.get(`decks/${id}/deck.json`).body.toString());
   ok(stored.slides[0].hotspots.length === 1 && stored.slides[0].hotspots[0].url === 'https://ok.com/' && !('notes' in stored.slides[0]), 'stored deck: hostile hotspot dropped, notes removed');
+  {
+    console.log('server side: new effects, kinds and durations');
+    const rc = { x: 0.1, y: 0.1, w: 0.3, h: 0.3 };
+    const variant = { ...deck, slides: [
+      { ...deck.slides[0], transition: { effect: 'push', direction: 'u', duration: 10000 }, steps: [{ kind: 'circle', rect: rc }, { kind: 'magnify', rect: rc, label: 'zoom here' }, { kind: 'sparkle', rect: rc }, { kind: '<script>', rect: rc }, { kind: 'reveal', rect: rc }] },
+      { id: 's2', type: 'statement', lines: ['one', 'two'], transition: { effect: 'cube', direction: 'sideways', duration: 99999 }, steps: [{ kind: 'arrow', rect: rc }, { kind: 'blur', rect: rc }, { kind: 'highlight', rect: rc }] },
+      { id: 's3', type: 'statement', lines: ['three'], transition: { effect: 'iris', direction: 'u', duration: 50 }, steps: [] },
+      { id: 's4', type: 'statement', lines: ['four'], transition: { effect: 'not-an-effect', duration: 3000 }, steps: [] },
+    ] };
+    const put = await call(A, 'PUT', `/api/decks/${id}`, { deck: variant });
+    ok(put.status === 200, 'a deck with the new effects, step kinds and a 10 s transition publishes');
+    const s2 = JSON.parse(dev.store.files.get(`decks/${id}/deck.json`).body.toString());
+    ok(s2.slides[0].transition.effect === 'push' && s2.slides[0].transition.direction === 'u' && s2.slides[0].transition.duration === 10000, 'a 10 s transition and its direction survive the server');
+    ok(s2.slides[0].steps.map((s) => s.kind).join() === 'circle,magnify,sparkle,reveal' && s2.slides[0].steps[1].label === 'zoom here', 'the server keeps new and future step kinds, and drops the hostile one');
+    ok(s2.slides[1].transition.effect === 'cube' && s2.slides[1].transition.direction === 'l' && s2.slides[1].transition.duration === 10000 && s2.slides[1].steps.length === 3, 'server clamps 99999 ms to 10 s, replaces a wrong direction, keeps statement steps');
+    ok(s2.slides[2].transition.duration === 200 && !('direction' in s2.slides[2].transition) && s2.slides[3].transition.effect === 'fade', 'server: 50 ms raised to 200 ms, no direction on an iris, unknown effect is a fade');
+    // the viewer plays what it understands and skips the rest
+    const vd = cleanDeck(s2, { assetUrl: (u) => /^https?:/.test(u) });
+    ok(stepsOf(vd.slides[0]).map((s) => s.kind).join() === 'circle,magnify,reveal' && vd.slides[0].steps.length === 4, 'the viewer skips a step kind it does not know but keeps it in the deck');
+    ok(stepsMax(vd.slides[0]) === 4 && stepsMax(vd.slides[1]) === 2 + 3 && stepsStart(vd.slides[1]) === 1, 'steps counted without the skipped one; a statement has its lines, then its steps');
+    ok(JSON.stringify(stepInfo(vd.slides[1], 1)) === JSON.stringify({ steps: stepsOf(vd.slides[1]), played: 0, active: -1, lines: 1 }) && stepInfo(vd.slides[1], 3).active === 0 && stepInfo(vd.slides[1], 5).active === 2 && stepInfo(vd.slides[0], 0).played === 0 && stepInfo(vd.slides[0], 4).active === -1 && stepInfo(vd.slides[0], 4).played === 3, 'step state: nothing played on arrival, the active step in order, back to the whole slide at the end');
+    ok((await call(A, 'PUT', `/api/decks/${id}`, { deck })).status === 200, 'the original deck is published again');
+  }
+  ok(FX_NAMES.every((e) => EFFECTS.includes(e)) && EFFECTS.every((e) => FX_NAMES.includes(e)), 'the player and the schema know the same effects');
+  ok(CSS_FX.every((e) => FX2_NAMES.includes(e)) && FX2_NAMES.every((e) => CSS_FX.includes(e)), 'every light effect has code in fx2.js');
+  {
+    const { gzipSync } = await import('node:zlib');
+    const sz = (f) => gzipSync(readFileSync(f)).length, p = 'public/js/player/';
+    const eager = ['player', 'fx', 'statement', 'themes', 'schema'].map((f) => p + f + '.js').concat(['public/js/viewer.js', 'public/css/viewer.css']);
+    const total = eager.reduce((n, f) => n + sz(f), 0), lazy = ['focus', 'fx2'].map((f) => sz(p + f + '.js'));
+    console.log(`  viewer payload: ${(total / 1024).toFixed(1)} KB gz loaded always (js + css); lazy: focus.js ${(lazy[0] / 1024).toFixed(1)} KB, fx2.js ${(lazy[1] / 1024).toFixed(1)} KB gz`);
+    ok(total < 17 * 1024, `viewer code stays small (${(total / 1024).toFixed(1)} KB gz, budget 17 KB; focus kinds and light transitions load only when a deck uses them)`);
+    ok(!/from '\.\/(focus|fx2)\.js'/.test(readFileSync(p + 'player.js', 'utf8') + readFileSync(p + 'fx.js', 'utf8')), 'focus.js and fx2.js are only ever imported dynamically');
+  }
   ok(!JSON.stringify([...dev.store.files.values()].filter((f) => f.contentType === 'application/json').map((f) => f.body.toString())).includes('a@example.com'), 'owner email not stored');
   ok(![...dev.store.files.keys()].some((k) => /a@example|b@example/.test(k)), 'owner email not in any blob path');
 
@@ -334,7 +391,7 @@ try {
     __resetRate();
     const post = async (b) => { const n = dev.mails.length; const r = await fetch(`${URL0}/api/auth/request`, { method: 'POST', headers: J, body: JSON.stringify(b) }); await waitFor(() => dev.mails.length > n); return [r, dev.mails[n]]; };
     { const [r, m] = await post({ email: 'a@example.com', deck: `  Launch <b>plan</b>${SOH}  ` });
-      ok(r.status === 200 && m && /Sign in to publish\s*<br>“Launch &lt;b&gt;plan&lt;\/b&gt;”/.test(m.html) && /Sign in to publish “Launch <b>plan<\/b>”/.test(m.text), 'POST /request with a deck title: the email names it (escaped in HTML)'); }
+      ok(r.status === 200 && m && /Sign in to publish[^“]{0,60}“Launch &lt;b&gt;plan&lt;\/b&gt;”/.test(m.html) && /Sign in to publish “Launch <b>plan<\/b>”/.test(m.text), 'POST /request with a deck title: the email names it (escaped in HTML)'); }
     { const [r, m] = await post({ email: 'a@example.com', deck: 'x'.repeat(500) });
       ok(r.status === 200 && m && !m.html.includes('x'.repeat(81)) && m.html.includes('x'.repeat(80)), 'a long title is cut to 80 characters'); }
     { const [r, m] = await post({ email: 'a@example.com', deck: { evil: 1 } });

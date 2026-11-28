@@ -21,10 +21,11 @@ function readCmd(m, key) {
 export { readState as __readState, readCmd as __readCmd };
 
 /* In the presenting window: returns { post(state), close() }. */
-export function stageSync(key, player) {
+export function stageSync(key, player, onBye) {
   const ch = new BroadcastChannel(name(key));
   ch.onmessage = (e) => {
     const m = e.data;
+    if (m && m.t === 'bye' && m.deck === key) { onBye?.(); return; }
     if (m && m.t === 'hello' && m.deck === key) { const s = player.state(); if (s) ch.postMessage({ t: 'state', deck: key, ...s }); return; }
     const c = readCmd(m, key); if (c) player.cmd(c.name, c.arg);
   };
@@ -35,5 +36,5 @@ export function stageSync(key, player) {
 export function remoteSync(key, onState) {
   const ch = new BroadcastChannel(name(key));
   ch.onmessage = (e) => { const s = readState(e.data, key); if (s) onState(s); };
-  return { cmd: (n, arg) => ch.postMessage({ t: 'cmd', deck: key, name: n, arg }), hello: () => ch.postMessage({ t: 'hello', deck: key }), close: () => ch.close() };
+  return { cmd: (n, arg) => ch.postMessage({ t: 'cmd', deck: key, name: n, arg }), hello: () => ch.postMessage({ t: 'hello', deck: key }), bye: () => ch.postMessage({ t: 'bye', deck: key }), close: () => ch.close() };
 }

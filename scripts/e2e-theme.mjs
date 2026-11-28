@@ -38,7 +38,7 @@ export async function themeSuite({ browser, newPage, shot, ok, sleep, ready, dev
     ok((await rgb(ed, 'body')) === BG[theme], `[${tag}] editor chrome follows the theme`);
     ok((await rgb(ed, '#stage')) === 'rgb(0, 0, 0)', `[${tag}] the slide stage stays black`);
     await shot(ed, `T-editor-${tag}`);
-    await ed.evaluate(() => document.getElementById('btn-decks').click()); await sleep(900);
+    await ed.click('#title-btn'); await ed.waitForSelector('.menu [role=menuitem]'); await ed.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => /Your decks/.test(b.textContent)).click()); await sleep(900);
     await shot(ed, `T-dialog-decks-${tag}`);
     await ed.evaluate(() => document.getElementById('dk-close').click());
     await ed.evaluate(() => document.getElementById('btn-publish').click()); await sleep(1200);
