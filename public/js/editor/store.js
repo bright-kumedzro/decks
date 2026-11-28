@@ -35,7 +35,7 @@ export const newDeck = (title = 'Untitled deck') => ({
 export const store = {
   putDeck: (deck) => tx('decks', 'readwrite', (s) => wrap(s.put(deck))),
   getDeck: (id) => tx('decks', 'readonly', (s) => wrap(s.get(id))),
-  listDecks: () => tx('decks', 'readonly', (s) => wrap(s.getAll())).then((a) => a.sort((x, y) => y.updatedAt - x.updatedAt)),
+  listDecks: () => tx('decks', 'readonly', (s) => wrap(s.getAll())).then((a) => a.filter((d) => !d.cloud).sort((x, y) => y.updatedAt - x.updatedAt)),
   async deleteDeck(id) {
     await tx(['decks', 'assets'], 'readwrite', (d, a) => { d.delete(id); a.delete(IDBKeyRange.bound(id + '/', id + '0')); });
   },

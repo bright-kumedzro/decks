@@ -1,12 +1,13 @@
 // End-to-end in real Chrome (puppeteer-core from ../holeshot). Starts the dev server, drives the editor and the viewer,
 // and writes screenshots to out/shots/. Needs: node scripts/make-pdfs.mjs first (out/*.pdf) and no network: PDF.js and Reveal are served from /vendor (a check fails if any page asks a third party for anything but fonts).
-//   node scripts/e2e.mjs            all checks     node scripts/e2e.mjs editor|present|presenter|publish|mobile|reduced
+//   node scripts/e2e.mjs            all checks     node scripts/e2e.mjs editor|present|presenter|cloud|theme|ui|mobile|reduced
 import { createRequire } from 'node:module';
 import { mkdirSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startDev } from './dev.mjs';
 import { themeSuite } from './e2e-theme.mjs';
+import { cloudSuite } from './e2e-cloud.mjs';
 import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,8 +72,8 @@ const hscroll = (page) => page.evaluate(() => document.documentElement.scrollWid
 
 try {
   /* ---------------- editor ---------------- */
-  let editorCtx;
-  if (want('editor') || want('present') || want('presenter') || want('publish') || want('reduced') || !only) {
+  let editorCtx, localDeckId;
+  if (want('editor') || want('present') || want('presenter') || want('cloud') || want('reduced') || !only) {
     console.log('editor');
     const { page, ctx } = await newPage(); editorCtx = ctx;
     await page.goto(URL0, { waitUntil: 'networkidle2' }); await ready(page);
@@ -226,6 +227,7 @@ try {
     await page.evaluate(() => document.querySelector('#decklist li button').click());
     await sleep(800);
     ok((await deckOf(page)).slides.length === 11, 'reopened the first deck from the list');
+    localDeckId = await page.evaluate(() => window.__editor.deck.id);
     await page.close();
   }
 
@@ -390,177 +392,10 @@ try {
     await page.close();
   }
 
-  /* ---------------- publish + viewer ---------------- */
-  if (want('publish') || !only) {
-    console.log('publish');
-    const { page } = await newPage({ ctx: editorCtx });
-    await page.goto(URL0, { waitUntil: 'networkidle2' }); await ready(page);
-    await page.click('#btn-publish'); await sleep(800);
-    ok(/Email me a sign-in link/.test(await page.$eval('#pub-body', (e) => e.textContent)), 'publish asks for sign-in when signed out');
-    await shot(page, '50-publish-signin');
-    // a disallowed email gets the same answer and no mail
-    await page.type('#pub-email', 'someone@else.com'); await page.click('#pub-body button[type=submit]'); await sleep(800);
-    ok(/on its way/.test(await page.$eval('#pub-body', (e) => e.textContent)), 'sign-in request answers neutrally');
-    ok(dev.mails.length === 0, 'no email is sent to an address off the allow list');
-    await page.click('#pub-other'); await page.waitForSelector('#pub-email');
-    await page.type('#pub-email', 'bright@example.com'); await page.click('#pub-body button[type=submit]'); await sleep(800);
-    await waitFor(() => dev.mails.length >= 1);
-    ok(dev.mails.length === 1 && /signin\?token=/.test(dev.mails[0].text), 'mocked mailer got the magic link');
-    const link = dev.mails[0].text.match(/https?:\/\/\S+signin\?token=[\w.-]+/)[0];
-    ok(/Decks/.test(dev.mails[0].html) && /#0c0c0c/.test(dev.mails[0].html) && /email-mark.png/.test(dev.mails[0].html), 'email is branded');
-    // the dialog now says plainly what it is waiting for, and keeps the deck here
-    const waitText = await page.$eval('#pub-body', (e) => e.textContent);
-    ok(/Check your email and open the link/.test(waitText) && /Keep this tab open/.test(waitText) && /publishing continues here automatically/.test(waitText), 'dialog waits with plain instructions (keep this tab open, continues automatically)');
-    ok(await page.evaluate(() => { const t = [...document.querySelectorAll('#pub-actions button')].map((b) => b.textContent); return t.includes('Resend link') && t.includes('Use a different email'); }), 'dialog offers Resend link and Use a different email');
-    ok(dev.mails[0].text.includes((await deckOf(page)).title) && /Sign in to publish/.test(dev.mails[0].html) && /What happens next/.test(dev.mails[0].html), 'sign-in email names the deck being published and explains what happens next');
-    await shot(page, '50b-publish-waiting');
-    // Resend works (and is rate limited like any request)
-    await page.evaluate(() => [...document.querySelectorAll('#pub-actions button')].find((b) => /Resend/.test(b.textContent)).click()); await sleep(800);
-    await waitFor(() => dev.mails.length >= 2);
-    ok(dev.mails.length === 2 && /Sent again/.test(await page.$eval('#pub-body', (e) => e.textContent)), 'Resend link sends a second email');
-    const link2 = dev.mails[1].text.match(/https?:\/\/\S+signin\?token=[\w.-]+/)[0];
-    // opening the link (GET, like a mail scanner) must not consume it
-    const scan = await fetch(link); ok(scan.ok, 'link page loads for scanners without consuming the token');
-    // the link is opened in ANOTHER tab of the same browser; the first tab is never brought to the front or focused
-    const login = await newPage({ ctx: editorCtx });
-    await login.page.goto(link2, { waitUntil: 'networkidle2' });
-    ok(/^Sign in as b•••@example\.com\?$/.test(await login.page.$eval('#who', (e) => e.textContent)), 'sign-in page names the account (masked) before the button works');
-    await shot(login.page, '51-signin-page');
-    await login.page.click('#go');
-    await login.page.waitForFunction(() => !document.getElementById('done').hidden && /publishing in your other Decks tab/.test(document.getElementById('d-msg').textContent), { timeout: 8000 });
-    const doneText = await login.page.$eval('#done', (e) => e.textContent);
-    ok(/signed in/i.test(doneText) && /You can close this tab/.test(doneText) && (await login.page.evaluate(() => location.pathname)) === '/signin', 'sign-in tab: "signed in", "publishing in your other Decks tab", "You can close this tab" (it does not load the editor)');
-    await shot(login.page, '51b-signin-done-waiting-tab');
-    // the token is single use
-    const tok = link2.split('token=')[1];
-    const again = await fetch(`${URL0}/api/auth/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: URL0 }, body: JSON.stringify({ token: tok }) });
-    ok(again.status === 400, 'a used link cannot be used again');
-    await login.page.close();
-    // the original tab finishes publishing by itself, without being focused
-    await page.waitForFunction(() => document.getElementById('pub-link'), { timeout: 60000 });
-    ok(true, 'original tab published by itself after sign-in completed elsewhere (no focus, no click)');
-    const url = await page.$eval('#pub-link', (e) => e.value);
-    ok(/\/d\/[A-Za-z0-9_-]{16}$/.test(url), `published link ${url}`);
-    ok(await page.evaluate(() => /Your deck is live/.test(document.getElementById('pub-body').textContent) && !!document.getElementById('pub-copy') && document.getElementById('pub-open').href.includes('/d/')), 'dialog shows the live link prominently with Copy and Open');
-    ok(await page.evaluate(() => { const o = document.getElementById('pub-open'); return o.target === '_blank' && /noopener/.test(o.rel); }), 'Open goes to the deck in a new tab');
-    // the live email: cover image + /d/ link, once
-    await waitFor(() => dev.mails.some((m) => /^Your deck is live/.test(m.subject)), 5000);
-    const liveMails = () => dev.mails.filter((m) => /^Your deck is live/.test(m.subject));
-    const lm = liveMails()[0];
-    const ogUrl = [...dev.store.files.keys()].find((k) => /^decks\/[\w-]{16}\/a\/og[0-9a-f]{12}\.jpg$/.test(k));
-    ok(liveMails().length === 1 && lm.to === 'bright@example.com' && lm.html.includes(`src="${dev.store.base}${ogUrl}"`) && lm.html.includes(`href="${url}"`) && lm.text.includes(url), 'mock mailer got ONE live email: cover image (the og card) and the /d/ link');
-    ok(!/Open warm/.test(lm.html + lm.text), 'the live email has no speaker notes');
-    writeFileSync(resolve(SHOTS, 'live-email.html'), lm.html); writeFileSync(resolve(SHOTS, 'signin-email.html'), dev.mails[0].html);
-    // Share panel: copy link, share by email, "Shared with" kept locally
-    await editorCtx.overridePermissions(URL0, ['clipboard-read', 'clipboard-write']);
-    ok(await page.evaluate(() => /Anyone with the link can view/.test(document.getElementById('pub-body').textContent) && /Share by email/.test(document.getElementById('pub-body').textContent)), 'Share panel: "Anyone with the link can view" and "Share by email"');
-    await page.click('#pub-copy'); await sleep(300);
-    ok((await page.evaluate(() => navigator.clipboard.readText())) === url && /Copied/.test(await page.$eval('#pub-copy', (e) => e.textContent)), 'Copy link puts the /d/ link on the clipboard and shows a copied state');
-    await shot(page, '52b-share-panel');
-    await page.type('#sh-in', 'friend1@example.org, Friend2@example.org nope friend1@example.org '); await sleep(200);
-    ok((await page.$$eval('#sh-chips .chip', (c) => c.map((x) => x.firstChild.textContent))).join() === 'friend1@example.org,friend2@example.org' && /Not an email address: nope/.test(await page.$eval('#sh-msg', (e) => e.textContent)), 'typed or pasted lists become chips (deduped, lowercased); a bad word stays in the box with a message');
-    await page.$eval('#sh-in', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
-    await page.type('#sh-note', 'Have a look before Friday <b>please</b>');
-    await page.click('#sh-send');
-    await waitFor(() => dev.mails.filter((m) => / shared a deck with you/.test(m.subject)).length >= 2, 6000);
-    const inv = dev.mails.filter((m) => / shared a deck with you/.test(m.subject));
-    ok(inv.length === 2 && inv.map((m) => m.to).sort().join() === 'friend1@example.org,friend2@example.org', 'mock mailer got 2 invites, one per address');
-    ok(inv.every((m) => m.html.includes(`src="${dev.store.base}${ogUrl}"`) && m.html.includes(`href="${url}"`) && m.html.includes('Have a look before Friday &lt;b&gt;please&lt;/b&gt;') && m.replyTo === 'bright@example.com' && /^bright via Decks <no-reply@/.test(m.from)), 'invites carry the cover, the link and the (escaped) note, Reply-To is the owner');
-    writeFileSync(resolve(SHOTS, 'invite-email.html'), inv[0].html);
-    await waitFor(() => false, 400);
-    ok(await page.$$eval('#sh-done li', (l) => l.length === 2) && /Sent to 2 people/.test(await page.$eval('#sh-msg', (e) => e.textContent)), '"Shared with" lists both after sending');
-    ok(!JSON.stringify([...dev.store.files].map(([k, f]) => [k, f.body.toString()])).includes('friend1@example.org'), 'the public store never sees the recipients');
-    await shot(page, '52c-share-sent');
-    await page.reload({ waitUntil: 'networkidle2' }); await ready(page);
-    await page.click('#btn-publish'); await page.waitForSelector('#sh-done li', { timeout: 15000 });
-    ok(await page.$$eval('#sh-done li', (l) => l.map((x) => x.firstChild.textContent).sort().join() === 'friend1@example.org,friend2@example.org'), '"Shared with" survives a reload (kept with the deck on this device)');
-    // screenshots of the Share dialog: light and dark, 1440 and 390 wide
-    const reopen = async () => { await sleep(1500); await ready(page); if (!(await page.$('#sh-done'))) { await page.click('#btn-publish'); await page.waitForSelector('#pub-copy', { timeout: 15000 }); } await sleep(300); };
-    for (const [w, h, tag] of [[1440, 900, 'desktop'], [390, 844, 'phone']]) {
-      await page.setViewport({ width: w, height: h, isMobile: w < 500, hasTouch: w < 500, deviceScaleFactor: 1 }); await reopen();
-      for (const th of ['light', 'dark']) { await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), th); await sleep(200); await shot(page, `57-share-${tag}-${th}`); }
-      ok((await hscroll(page)) <= 0, `no horizontal scroll with the Share dialog open (${tag})`);
-    }
-    await page.setViewport({ width: 1440, height: 900 }); await reopen(); await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
-    // no waiting tab left behind: a sign-in in a different browser (a phone) says where to go instead
-    {
-      const mk = dev.mails.length;
-      await fetch(`${URL0}/api/auth/request`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: URL0 }, body: JSON.stringify({ email: 'bright@example.com' }) });
-      await waitFor(() => dev.mails.length > mk);
-      const phoneLink = dev.mails[mk].text.match(/https?:\/\/\S+signin\?token=[\w.-]+/)[0];
-      const other = await newPage({ viewport: { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } });   // its own browser context: no Decks tab hears it
-      await other.page.goto(phoneLink, { waitUntil: 'networkidle2' });
-      await other.page.click('#go');
-      await other.page.waitForFunction(() => !document.getElementById('done').hidden && /Open Decks on the computer/.test(document.getElementById('d-msg').textContent), { timeout: 8000 });
-      const t = await other.page.$eval('#done', (e) => e.textContent);
-      ok(/Open Decks on the computer where your deck is/.test(t) && /Signed in on this device too/.test(t) && !/You can close this tab/.test(t) && !!(await other.page.$('#d-acts a[href="/"]')), 'a sign-in no tab answers (other browser / phone): "open Decks on the computer where your deck is", plus Open Decks here');
-      ok((await hscroll(other.page)) <= 0, 'no horizontal scroll on the phone sign-in state');
-      await shot(other.page, '51c-signin-done-other-device');
-      await other.page.close();
-    }
-    await shot(page, '52-published');
-    const files = [...dev.store.files.keys()];
-    ok(files.some((f) => f.endsWith('/deck.json')) && files.filter((f) => /\/a\//.test(f)).length >= 11, `blob has deck.json and images (${files.length} files)`);
-    const pubJson = JSON.parse(dev.store.files.get(files.find((f) => f.endsWith('/deck.json'))).body.toString());
-    ok(!JSON.stringify(pubJson).includes('Open warm') && pubJson.slides.every((s) => !('notes' in s)), 'speaker notes are not published');
-    ok(pubJson.slides[7].transition.duration === 10000 && pubJson.slides[7].transition.effect === 'push' && pubJson.slides[7].transition.direction === 'u', 'a 10 s transition (with its direction) round-trips through publish');
-    ok(!JSON.stringify([...dev.store.files.values()].map((f) => f.contentType === 'application/json' ? f.body.toString() : '')).includes('bright@example.com'), 'no email address stored in blob JSON');
-
-    // public viewer
-    const html = await (await fetch(url)).text();
-    ok(/property="og:title" content="nglo pitch/.test(html) && /property="og:image" content="http[^"]+og[0-9a-f]{12}\.jpg"/.test(html), 'og:title and og:image (first slide card) in the page');
-    ok(/noindex/.test(html), 'viewer is noindex (unlisted)');
-    const v = await newPage({ viewport: { width: 1280, height: 720 } });
-    await v.page.goto(url, { waitUntil: 'networkidle2' }); await ready(v.page);
-    await sleep(1000);
-    await shot(v.page, '53-viewer');
-    ok(await v.page.evaluate(() => window.__player.list[7].transition.duration === 10000 && window.__player.list[7].transition.direction === 'u'), 'the public viewer receives the 10 s transition');
-    ok(await v.page.$eval('.dk-badge', (a) => a.href === 'https://www.brightkumedzro.com/' && a.target === '_blank' && /noopener/.test(a.rel)), 'badge links to brightkumedzro.com in a new tab');
-    ok(!/Storyset/.test(await v.page.evaluate(() => document.body.textContent)), 'no illustration credit on the normal viewer');
-    const vst = () => v.page.evaluate(() => window.__player.state());
-    const settled = (i) => v.page.waitForFunction((n) => { const s = window.__player.state(); return s.i === n && s.busy === false; }, { timeout: 30000 }, i).catch(() => {});   // wait for the state, not a fixed time (swiftshader is slow under load)
-    await v.page.keyboard.press('ArrowRight'); await settled(1);
-    ok((await vst()).i === 1, 'viewer: arrow key advances');
-    await v.page.click('.dk-bar [data-a=next]'); await settled(2);
-    ok((await vst()).i === 2, 'viewer: Next button advances');
-    await v.page.click('.dk-bar [data-a=paced]');
-    ok(await v.page.$eval('.dk-root', (e) => e.classList.contains('dk-paced')), 'viewer: self-paced mode toggles');
-    await v.page.click('.dk-bar [data-a=paced]');
-    ok(!(await v.page.evaluate(() => /Open warm/.test(document.body.innerHTML))), 'viewer page has no speaker notes');
-    await v.page.close();
-    // phone viewer
-    const pv = await newPage({ viewport: { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } });
-    await pv.page.goto(url, { waitUntil: 'networkidle2' }); await ready(pv.page); await sleep(800);
-    ok((await hscroll(pv.page)) <= 0, 'no horizontal scroll in the phone viewer');
-    await shot(pv.page, '54-viewer-phone');
-    await pv.page.touchscreen.touchStart(300, 420); await pv.page.touchscreen.touchMove(100, 425); await pv.page.touchscreen.touchEnd();
-    await sleep(1600);
-    ok((await pv.page.evaluate(() => window.__player.state().i)) === 1, 'phone swipe left advances');
-    await idle(pv.page); await pv.page.evaluate(() => { window.__ev = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'click']) document.addEventListener(t, (e) => window.__ev.push(t + ':' + e.target.className), true); }); await pv.page.touchscreen.tap(200, 300); await sleep(300); console.log('  EV', await pv.page.evaluate(() => window.__ev.join(' '))); await sleep(5000);
-    console.log('  phone state', JSON.stringify(await pv.page.evaluate(() => window.__player.state())), await pv.page.evaluate(() => JSON.stringify(document.querySelector('.dk-stage').getBoundingClientRect())));
-    ok((await pv.page.evaluate(() => window.__player.state().i)) === 2, 'phone tap advances');
-    await idle(pv.page); await pv.page.touchscreen.touchStart(100, 420); await pv.page.touchscreen.touchMove(320, 425); await pv.page.touchscreen.touchEnd(); await sleep(800);
-    ok((await pv.page.evaluate(() => window.__player.state().i)) === 1, 'phone swipe right goes back');
-    await shot(pv.page, '55-viewer-phone-2');
-    await pv.page.close();
-
-    // the Decks dialog lists what is published, with Unpublish
-    await openDecks(page); await page.waitForFunction(() => !document.getElementById('pubsec').hidden, { timeout: 8000 });
-    ok(await page.$eval('#publist', (u) => u.children.length === 1 && /Unpublish/.test(u.textContent) && !!u.querySelector('a[href*="/d/"]')), 'Decks dialog has a Published section with Open and Unpublish');
-    await shot(page, '56-decks-dialog');
-    await page.evaluate(() => document.getElementById('dk-close').click());
-    if (want('publish') || want('theme') || !only) await themeSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, editorCtx, viewerUrl: url, deckId: (await deckOf(page)).id, root });
-    // update then unpublish
-    await page.click('#pub-go'); await page.waitForFunction(() => document.getElementById('pub-go') && !document.getElementById('pub-go').disabled, { timeout: 30000 }); await sleep(500);
-    ok((await fetch(url)).ok, 'update keeps the link working');
-    ok(dev.mails.filter((m) => /^Your deck is live/.test(m.subject)).length === 1, 'updating a published deck sends no second live email');
-    page.on('dialog', (dl) => dl.accept());
-    await page.evaluate(() => [...document.querySelectorAll('#pub-actions button')].find((b) => /Unpublish/.test(b.textContent)).click());
-    await sleep(1200);
-    ok((await fetch(url)).status === 404, 'unpublish removes the link');
-    ok([...dev.store.files.keys()].filter((f) => /^(decks|owners)\//.test(f)).length === 0, 'unpublish deletes the images and the owner index entry from the store');
-    // someone else cannot edit/delete: other owner id
-    await page.close();
+  /* ---------------- accounts, sync, sharing, themes ---------------- */
+  if (want('cloud') || want('theme') || !only) {
+    const cl = await cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, PDF_MIN, importPdf });
+    await themeSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, editorCtx, viewerUrl: cl.viewerUrl, deckId: localDeckId, root });
   }
 
   /* ---------------- editor chrome, focus kinds, transitions, phone, viewer ---------------- */
@@ -572,10 +407,6 @@ try {
     if (process.env.UI_PART !== 'phone') await viewerSuite(common);
   }
 
-  /* ---------------- missing config ---------------- */
-  if (want('publish') || !only) {
-    const { setMissing } = { setMissing: () => {} };
-  }
 } finally {
   await browser.close(); await dev.close();
 }

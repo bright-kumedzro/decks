@@ -7,8 +7,12 @@ import { statementEl, drawStatement } from '../player/statement.js';
 import { playTransition } from '../player/fx.js';
 import { createPlayer, playable } from '../player/player.js';
 import { stageSync } from '../player/sync.js';
-import { initPublish } from './publish.js';
-import { cleanDeck, STEP_KINDS } from '../player/schema.js';
+import { account, refreshAccount, signInDialog, paintAccountButton, api, maskEmail, avatar, onAccount } from './account.js';
+import { openDeckSync } from './sync.js';
+import { openShare } from './share.js';
+import { initHome } from './home.js';
+import { docToJson } from '/vendor/yjs/doc.js';
+import { cleanDeck, STEP_KINDS, LIMITS } from '../player/schema.js';
 import { illo } from './illo.js';
 import { openMenu, closeMenu } from './menu.js';
 import { KIND_INFO, KIND_ORDER, NEW_KINDS, kindLabel } from './kinds.js';
@@ -45,18 +49,32 @@ const ICON = {
 };
 
 let deck = null, sel = 0, selStep = -1, drawing = matchMedia('(pointer: fine)').matches, saveT = 0, saving = Promise.resolve();
+let cloud = null;   // the open account deck: { id, role, sync, meta } (null for a deck that only lives on this device)
 const blobs = new Map();   // asset id -> { blob, url }
 
 /* ---------------- saving ---------------- */
-const setSaved = (t) => { $('saved').textContent = t; };
+const setSaved = (t, state = '') => { $('saved').textContent = t; $('saved').dataset.state = state; paintNudge(); };
+/* signed out: say where the work is and offer the way to keep it in an account */
+function paintNudge() {
+  const local = !cloud && !account.email && $('saved').dataset.state === 'local';
+  $('nudge').hidden = !local;
+}
+const CLOUD_TEXT = { saved: 'Saved', saving: 'Saving…', offline: 'Offline — changes will sync', error: 'Could not sync', gone: '' };
 const isBlank = () => !deck.slides.length && (!deck.title || deck.title === 'Untitled deck');
-function touch() { setSaved('Saving…'); clearTimeout(saveT); saveT = setTimeout(flush, 400); }
+/* An account deck goes into the document at once (so it never differs from what a remote change merges with); the sync module batches the sending. */
+function touch() {
+  setSaved('Saving…', 'saving');
+  if (cloud) { cloud.sync.local(deck); return; }
+  clearTimeout(saveT); saveT = setTimeout(flush, 400);
+}
+async function flushCloud() { if (!cloud) return; cloud.sync.local(deck); return cloud.sync.flush(); }
 function flush() {
   clearTimeout(saveT); saveT = 0;
+  if (cloud) return flushCloud();
   if (!deck || isBlank()) { setSaved(''); return saving; }
   deck.updatedAt = Date.now();
   const snapshot = JSON.parse(JSON.stringify(deck));
-  saving = saving.then(() => store.putDeck(snapshot)).then(() => { setSaved('Saved on this device'); }, () => setSaved('Could not save (storage full?)'));
+  saving = saving.then(() => store.putDeck(snapshot)).then(() => { setSaved('Saved on this device', 'local'); }, () => setSaved('Could not save (storage full?)', 'error'));
   try { localStorage.setItem('decks:last', deck.id); } catch {}
   return saving;
 }
@@ -100,27 +118,21 @@ async function openDeck(raw) {
   }
   const lost = deck.slides.filter((s) => s.type === 'image' && !blobs.has(s.asset)).length;
   $('title').value = deck.title === 'Untitled deck' ? '' : deck.title; setTitleUI();
-  try { localStorage.setItem('decks:last', deck.id); } catch {}
+  if (!cloud) { try { localStorage.setItem('decks:last', deck.id); } catch {} }
   renderAll();
   if (lost) toast(`${lost} slide${lost === 1 ? ' has' : 's have'} lost ${lost === 1 ? 'its' : 'their'} image on this device. Re-import the PDF to restore ${lost === 1 ? 'it' : 'them'}.`);
   return true;
 }
-const freshDeck = () => openDeck(newDeck());
+const freshDeck = () => (account.email ? newCloudDeck() : openDeck(newDeck()));
 
 /* ---------------- rendering ---------------- */
 const cur = () => deck.slides[sel];
 const urlOf = (aid) => blobs.get(aid)?.url || '';
 
-function syncPublishBtn() {
-  const live = !!deck?.published?.at;
-  $('btn-publish').textContent = live ? 'Share' : 'Publish';
-  $('btn-publish').setAttribute('aria-label', live ? 'Share this deck (it is published)' : 'Publish this deck');
-}
 function renderAll() {
   const has = deck.slides.length > 0;
   $('empty').hidden = has; $('work').hidden = !has;
-  ['btn-present', 'btn-present-menu', 'btn-publish'].forEach((id) => { $(id).disabled = !has; });
-  syncPublishBtn();
+  ['btn-present', 'btn-present-menu'].forEach((id) => { $(id).disabled = !has; });
   renderStrip(); renderStage(); renderPanel();
 }
 
@@ -385,8 +397,8 @@ function renderPanel() {
     renderSteps();
   }
 
-  const notes = el('textarea', { value: sl.notes || '', rows: 6, placeholder: 'Only you see these, in the presenter view.', oninput: (e) => { sl.notes = e.target.value; touch(); } });
-  p.appendChild(sec('Speaker notes', notes, el('p', { class: 'muted small', text: 'Notes stay on this device and are not included when you publish.' })));
+  const notes = el('textarea', { value: sl.notes || '', rows: 6, maxLength: LIMITS.notes, placeholder: 'Only you see these, in the presenter view.', oninput: (e) => { sl.notes = e.target.value; touch(); } });
+  p.appendChild(sec('Speaker notes', notes, el('p', { class: 'muted small', text: cloud ? 'Only people who can edit this deck see notes. Viewers never do.' : 'Notes stay on this device.' })));
 }
 
 function renderSteps() {
@@ -475,7 +487,7 @@ $('title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preve
 $('title').addEventListener('blur', () => endRename(true, false));
 $('title-btn').onclick = (e) => openMenu(e.currentTarget, [
   { label: 'Rename', onSelect: startRename },
-  { label: 'Your decks…', onSelect: showDecks },
+  { label: 'Your decks…', onSelect: () => (account.email ? go('/') : showDecks()) },
   { label: 'New deck', onSelect: async () => { await flush(); await freshDeck(); $('title-btn').focus(); } },
   'sep',
   { label: 'Import PDF as a new deck…', onSelect: () => pickPdf({ fresh: true }) },
@@ -553,6 +565,7 @@ async function previewTransition() {
 let live = null;
 async function present(withPresenter) {
   if (live || !playable(deck).length) return;
+  if (cloud) { try { await store.putDeck({ ...JSON.parse(JSON.stringify(deck)), cloud: true }); } catch {} }   // the presenter window reads from IndexedDB
   const root = el('div', { class: 'present-root', tabindex: '-1', style: 'position:fixed;inset:0;z-index:400;background:#000' });
   document.body.appendChild(root);
   // fullscreen first, then the popup, both while the click is still fresh (the popup would take the activation away)
@@ -610,9 +623,8 @@ async function importFile(file, mode = {}) {
   const had = deck.slides.length, base = mode.at == null ? had : clamp(mode.at, 0, had);
   try {
     for await (const pg of pdfPages(file, { signal: ac.signal, onTotal: (n, all) => { total = n; if (all > n) tooMany = all; } })) {
-      const aid = rid();
-      await store.putAsset(deck.id, aid, { blob: pg.blob, w: pg.w, h: pg.h });
-      blobs.set(aid, { blob: pg.blob, url: URL.createObjectURL(pg.blob) });
+      const aid = await hashBlob(pg.blob);   // the image's name is its content hash: the same picture is stored (and uploaded) once
+      if (!blobs.has(aid)) { await store.putAsset(deck.id, aid, { blob: pg.blob, w: pg.w, h: pg.h }); blobs.set(aid, { blob: pg.blob, url: URL.createObjectURL(pg.blob) }); }
       deck.assets[aid] = { w: pg.w, h: pg.h, type: pg.type, size: pg.blob.size };
       deck.slides.splice(base + added, 0, { id: rid(), type: 'image', asset: aid, title: pg.title, hotspots: pg.hotspots, transition: { effect: 'fade', duration: 1000 }, steps: [], notes: '' });
       added++; bar.max = total; bar.value = pg.index; msg.textContent = `Page ${pg.index} of ${total}`;
@@ -642,7 +654,7 @@ $('drop-choose').onclick = () => pickPdf();
   addEventListener('drop', (e) => { depth = 0; veil.hidden = true; if (!hasFiles(e)) return; e.preventDefault(); importFile(e.dataTransfer.files[0]); });
 }
 
-/* ---------------- decks list ---------------- */
+/* ---------------- decks on this device (signed out) ---------------- */
 async function showDecks() {
   await flush();
   const ul = $('decklist'); ul.replaceChildren();
@@ -655,45 +667,278 @@ async function showDecks() {
       el('span', { class: 'nm' }, el('b', { text: d.title }), el('span', { text: `${d.slides.length} slide${d.slides.length === 1 ? '' : 's'} · ${new Date(d.updatedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${d.id === deck.id ? ' · open' : ''}` })),
       el('button', { class: 'btn sm', type: 'button', text: 'Open', onclick: async () => { $('dlg-decks').close(); await openDeck(d); } }),
       el('button', { class: 'btn sm danger', type: 'button', text: 'Delete', 'aria-label': `Delete ${d.title}`, onclick: async (ev) => {
-        const pubd = d.published;
-        if (!confirm(`Delete "${d.title}" from this device?${pubd ? ' It is also published, and the link keeps working unless you unpublish it.' : ''}`)) return;
+        if (!confirm(`Delete "${d.title}" from this device?`)) return;
         const row = ev.target.closest('li');
         await store.deleteDeck(d.id); if (d.id === deck.id) await freshDeck(); row.remove();
-        if (pubd && confirm(`"${d.title}" is still published. Unpublish it now? The link stops working. (You can also do it later from the Published list.)`)) { if (await publish.unpublish(pubd.id, 'it')) fillPublished(); }
       } })));
   }
   $('dlg-decks').showModal();
-  fillPublished();
-}
-
-/* The "Published" section: what is live on the server for this account, whether or not a local copy still exists. */
-async function fillPublished() {
-  const sec = $('pubsec'), ul = $('publist'); sec.hidden = true; ul.replaceChildren();
-  let rows;
-  try { rows = await publish.listPublished(); } catch { return; }   // not signed in, offline or not set up: nothing to show
-  if (!rows.length) return;
-  for (const r of rows) ul.appendChild(el('li', {},
-    el('span', { class: 'nm' }, el('b', { text: r.title }), el('span', { text: `${r.published ? 'Live' : 'Unfinished upload'} · ${new Date(r.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` })),
-    r.published && deck?.published?.id === r.id ? el('button', { class: 'btn sm', type: 'button', text: 'Share', 'aria-label': `Share ${r.title}`, onclick: () => { $('dlg-decks').close(); publish.open(); } }) : null,
-    r.published ? el('a', { class: 'btn sm', href: r.url, target: '_blank', rel: 'noopener', text: 'Open', 'aria-label': `Open ${r.title}` }) : null,
-    el('button', { class: 'btn sm danger', type: 'button', text: 'Unpublish', 'aria-label': `Unpublish ${r.title}`, onclick: async (ev) => { if (await publish.unpublish(r.id, `"${r.title}"`)) { ev.target.closest('li').remove(); if (!ul.children.length) sec.hidden = true; syncPublishBtn(); } } })));
-  sec.hidden = false;
 }
 $('dk-close').onclick = () => $('dlg-decks').close();
 $('dk-new').onclick = async () => { await flush(); $('dlg-decks').close(); await freshDeck(); $('title-btn').focus(); };
 
-/* ---------------- publish ---------------- */
-const publish = initPublish({ getDeck: () => deck, blobs, save: async () => { const r = await flush(); syncPublishBtn(); return r; }, toast, urlOf });
-$('btn-publish').onclick = () => publish.open();
+/* ---------------- accounts, cloud decks, routing ---------------- */
+const hashBlob = async (blob) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())).subarray(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+const EXT = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' };
 
-/* ---------------- boot ---------------- */
-(async () => {
+/* Upload what the server does not have yet: one PUT per image, named by its content hash (same bytes, same name, stored once). */
+async function uploadMissing(id, assets, force = false) {   // force: the server said an image is missing (its copy was cleaned up), so send those again whatever we remember
+  const todo = [];
+  for (const aid of Object.keys(assets)) { const rec = await store.getAsset(id, aid); if (rec && (force || !rec.up)) todo.push([aid, rec]); }
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
+    while (i < todo.length) {
+      const [aid, rec] = todo[i++];
+      await api('PUT', `/api/decks/${id}/assets/${aid}`, rec.blob);
+      await store.putAsset(id, aid, { ...rec, up: true });
+    }
+  }));
+}
+/* Images other people added: fetch what this device does not have, through the authenticated route, and keep it in IndexedDB. */
+async function hydrateAssets(id, assets) {
+  for (const [aid, a] of Object.entries(assets)) {
+    if (await store.getAsset(id, aid)) continue;
+    try {
+      const r = await fetch(`/api/a/${id}/${aid}.${EXT[a.type] || 'webp'}`, { credentials: 'same-origin' });
+      if (r.ok) await store.putAsset(id, aid, { blob: await r.blob(), w: a.w, h: a.h, up: true });
+    } catch { /* offline: the slide shows "image missing" until it can be fetched */ }
+  }
+}
+
+function setMode(m) {
+  document.body.dataset.mode = m;
+  $('home').hidden = m !== 'home'; $('app').hidden = m === 'home';
+  if (m === 'home') { document.title = 'Your decks · Decks'; $('saved').textContent = ''; $('saved').dataset.state = ''; }
+}
+async function leaveEditor() {
+  if (!cloud) { if (deck && !isBlank()) await flush(); return; }
+  clearTimeout(saveT); saveT = 0;
+  try { await flushCloud(); } catch {}
+  cloud.sync.destroy(); cloud = null; deck = null;
+}
+function go(path, replace = false) { history[replace ? 'replaceState' : 'pushState'](null, '', path); return route(); }
+addEventListener('popstate', () => route());
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a.brand'); if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  if (account.email) { e.preventDefault(); go('/'); }
+});
+
+const home = initHome({
+  root: $('home'), go, toast,
+  onNew: () => newCloudDeck(),
+  onImport: () => pickPdf({ fresh: true }),
+  onShare: (d) => openShare({ id: d.id, title: d.title, role: d.access, toast, onClose: () => home.refresh() }),
+});
+async function newCloudDeck() {
+  try { const r = await api('POST', '/api/decks', {}); await go(`/e/${r.id}`); return true; }
+  catch (e) { toast(e.status === 403 ? 'This account can open decks shared with it, but cannot create its own yet.' : 'Could not create the deck. Check your connection.'); return false; }
+}
+
+function showNeedAccess(id) {
+  setMode('home');
+  const signedIn = !!account.email;
+  $('home').replaceChildren(el('div', { class: 'home-in need' }, illo('not-found', 240, 156),
+    el('h1', { id: 'need-h', text: 'You need access' }),
+    el('p', { class: 'muted', text: 'Ask the owner to share this deck with you, or sign in with the email address they used. If the link is wrong or the deck was deleted, this page looks the same.' }),
+    signedIn ? el('p', { class: 'muted small', text: `You are signed in as ${maskEmail(account.email)}.` }) : null,
+    el('p', { class: 'drop-actions' },
+      el('button', { class: 'btn primary', type: 'button', id: 'need-signin', text: signedIn ? 'Sign in with a different email' : 'Sign in', onclick: async () => {
+        if (signedIn) { try { await api('POST', '/api/auth/logout', {}); } catch {} await purgeCache(); await refreshAccount(); paintAccount(); }
+        const who = await signInDialog({ reason: 'Sign in with the email address the deck was shared with.' });
+        if (who) { await afterSignIn(); }
+      } }),
+      signedIn ? el('button', { class: 'btn', type: 'button', text: 'Your decks', onclick: () => go('/') }) : el('a', { class: 'btn', href: '/', text: 'Back to Decks' }))));
+}
+
+/* Open an account deck in the editor. */
+async function enterEditor(id) {
+  await leaveEditor();
+  setMode('editor');
+  $('empty').hidden = true; $('work').hidden = true; setSaved('Opening…', 'saving');
+  let meta = null;
+  try { meta = await api('GET', `/api/decks/${id}`); }
+  catch (e) {
+    if (e.status === 401 || e.status === 403 || e.status === 404) { if (e.status === 401) await refreshAccount(); else await forgetDeck(id); return showNeedAccess(id); }
+    try { meta = JSON.parse(localStorage.getItem('decks:meta:' + id)); } catch {}   // unreachable server: work from what this browser has
+    if (!meta) { toast('Could not reach the server.'); return go('/', true); }
+  }
+  if (meta.role === 'view') { location.replace(`/d/${id}`); return; }
+  try { localStorage.setItem('decks:meta:' + id, JSON.stringify({ id, role: meta.role, title: meta.title })); } catch {}
+  rememberCloud(id);
+  const c = cloud = { id, role: meta.role, meta, sync: null };
+  const sy = c.sync = openDeckSync(id, {
+    uploadAssets: (force) => uploadMissing(id, sy.toJson().assets, force),
+    onRemote: () => applyRemote(),
+    onStatus: (s, detail) => {
+      if (cloud !== c) return;
+      setSaved(CLOUD_TEXT[s] ?? '', s);
+      if (s === 'error') toast(`Could not sync: ${detail}`);
+      if (s === 'gone') { if (detail !== 401) forgetDeck(id); toast('You no longer have access to this deck.'); go('/', true); }
+    },
+  });
+  await sy.ready;
+  if (cloud !== c) return;
+  if (sy.state() === 'gone') return;
+  const json = sy.toJson();
+  await hydrateAssets(id, json.assets);
+  if (cloud !== c) return;
+  if (!(await openDeck({ ...json, id, updatedAt: Date.now() }))) { return go('/', true); }
+  setSaved(CLOUD_TEXT[sy.state()] || 'Saved', sy.state());
+  $('btn-share').textContent = c.role === 'owner' ? 'Share' : 'Share';
+  if (sessionStorage.getItem('decks:after') === 'share') { sessionStorage.removeItem('decks:after'); setTimeout(() => $('btn-share').click(), 200); }
+}
+const rememberCloud = (id) => { try { const s = new Set(JSON.parse(localStorage.getItem('decks:cloudids') || '[]')); s.add(id); localStorage.setItem('decks:cloudids', JSON.stringify([...s].slice(-300))); } catch {} };
+
+/* A change from somewhere else (another device, another person): merge it into what is on screen without losing what is typed. */
+let applying = false;
+async function applyRemote() {
+  if (!cloud || applying || importing) return;
+  applying = true;
+  try {
+    const c = cloud;
+    const json = c.sync.toJson();
+    await hydrateAssets(c.id, json.assets);
+    if (cloud !== c) return;
+    let d; try { d = cleanDeck({ ...json, id: c.id, updatedAt: Date.now() }, { local: true }); } catch { return; }
+    const curId = cur()?.id;
+    for (const aid of Object.keys(d.assets)) if (!blobs.has(aid)) { const rec = await store.getAsset(c.id, aid); if (rec) blobs.set(aid, { blob: rec.blob, url: URL.createObjectURL(rec.blob) }); }
+    deck = d;
+    const at = deck.slides.findIndex((s) => s.id === curId);
+    sel = at >= 0 ? at : clamp(sel, 0, Math.max(0, deck.slides.length - 1)); selStep = -1;
+    if ($('title').hidden) { $('title').value = deck.title === 'Untitled deck' ? '' : deck.title; setTitleUI(); }
+    $('empty').hidden = deck.slides.length > 0; $('work').hidden = !deck.slides.length;
+    ['btn-present', 'btn-present-menu'].forEach((id) => { $(id).disabled = !deck.slides.length; });
+    renderStrip();
+    if (!drawing || !document.querySelector('.stepbox.tmp')) renderStage();
+    const a = document.activeElement, fields = () => [...$('panel').querySelectorAll('input,textarea')];
+    const idx = $('panel').contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) ? fields().indexOf(a) : -1, ss = idx >= 0 ? a.selectionStart : 0, se = idx >= 0 ? a.selectionEnd : 0;
+    renderPanel();
+    if (idx >= 0) { const n = fields()[idx]; n?.focus(); try { n.setSelectionRange(ss, se); } catch {} }
+  } finally { applying = false; }
+}
+
+/* a deck this person can no longer open (deleted, access removed): its copy in this browser goes too */
+async function forgetDeck(id) {
+  try { indexedDB.deleteDatabase('decks-y:' + id); await store.deleteDeck(id); localStorage.removeItem('decks:meta:' + id); } catch {}
+  try { const ids = JSON.parse(localStorage.getItem('decks:cloudids') || '[]').filter((x) => x !== id); localStorage.setItem('decks:cloudids', JSON.stringify(ids)); } catch {}
+}
+/* sign-out: nothing of the account stays readable on this browser */
+async function purgeCache() {
+  let ids = []; try { ids = JSON.parse(localStorage.getItem('decks:cloudids') || '[]'); } catch {}
+  for (const id of ids) { try { indexedDB.deleteDatabase('decks-y:' + id); await store.deleteDeck(id); localStorage.removeItem('decks:meta:' + id); } catch {} }
+  try { localStorage.removeItem('decks:cloudids'); localStorage.removeItem('decks:me'); } catch {}
+}
+async function signOut(everywhere = false) {
+  await leaveEditor();
+  try { await api('POST', '/api/auth/logout', everywhere ? { everywhere: true } : {}); } catch {}
+  await purgeCache();
+  location.assign('/');
+}
+
+/* ---- the top bar ---- */
+function paintAccount() {
+  paintAccountButton($('acct'), {
+    onSignIn: () => startSignIn(),
+    onMenu: (anchor) => openMenu(anchor, [
+      { label: account.email, disabled: true },
+      { label: 'Your decks', onSelect: () => go('/') },
+      'sep',
+      { label: 'Sign out', onSelect: () => signOut() },
+      { label: 'Sign out of all devices', onSelect: () => signOut(true) },
+    ], { label: 'Account', align: 'end' }),
+  });
+  $('btn-signin') && ($('btn-signin').hidden = false);
+  paintNudge();
+}
+async function startSignIn({ reason, next = '' } = {}) {
+  const who = await signInDialog({ reason });
+  if (who) await afterSignIn();
+  return who;
+}
+$('nudge').onclick = () => startSignIn({ reason: 'Your decks move into your account, stay private until you share them, and are there on every device you sign in on. We email you a 6-digit code, no password.' });
+
+/* After sign-in: decks that only lived on this device move into the account (a deck that was published before keeps its link),
+   then we go where the person was headed. */
+async function afterSignIn() {
+  paintAccount();
+  if (!cloud && deck) { await flush(); clearTimeout(saveT); saveT = 0; deck = null; }   // the device copy must not be written again behind the move
+  let moved = [];
+  try { moved = await claimLocal(); } catch (e) { console.warn('claim failed', e); toast('Your decks are still on this device; moving them to your account will retry next time.'); }
+  if (moved.length) toast(`${moved.length} deck${moved.length === 1 ? '' : 's'} moved to your account`);
+  const last = (() => { try { return localStorage.getItem('decks:last'); } catch { return null; } })();
+  const hit = moved.find((m) => m.from === last);
+  const next = new URLSearchParams(location.search).get('next');
+  if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) { location.assign(next); return; }
+  if (hit) return go(`/e/${hit.to}`, true);
+  return go('/', true);
+}
+async function claimLocal() {
+  if (!account.email || !account.owner) return [];
+  let locals; try { locals = (await store.listDecks()).filter((d) => d.slides?.length); } catch { return []; }
+  if (!locals.length) return [];
+  let existing = []; try { existing = (await api('GET', '/api/decks')).decks; } catch { /* the create below will fail the same way and we keep the local copy */ }
+  const moved = [];
+  for (const d of locals) {
+    const target = d.published?.id && existing.some((x) => x.id === d.published.id && x.access === 'owner') ? d.published.id : (await api('POST', '/api/decks', {})).id;
+    const map = {}, assets = {};
+    for (const [aid, meta] of Object.entries(d.assets || {})) {
+      const rec = await store.getAsset(d.id, aid); if (!rec) continue;
+      const h = await hashBlob(rec.blob); map[aid] = h; assets[h] = { ...meta };
+      await store.putAsset(target, h, { blob: rec.blob, w: rec.w, h: rec.h });
+    }
+    const slides = d.slides.filter((s) => s.type !== 'image' || map[s.asset]).map((s) => (s.asset ? { ...s, asset: map[s.asset] } : s));
+    rememberCloud(target);
+    const sy = openDeckSync(target, { uploadAssets: (force) => uploadMissing(target, sy.toJson().assets, force) });
+    await sy.ready;
+    sy.local({ ...d, assets, og: undefined, slides });
+    const st = await sy.flush();
+    sy.destroy();
+    if (st !== 'saved') throw new Error('not saved');
+    await store.deleteDeck(d.id);   // the account copy is complete: the device copy goes
+    moved.push({ from: d.id, to: target });
+  }
+  return moved;
+}
+
+/* ---- the buttons that were Publish ---- */
+$('btn-share').onclick = async () => {
+  if (!cloud) {
+    await startSignIn({ reason: 'Sign in to share this deck. It moves into your account and stays private until you share it.' });
+    return;
+  }
+  await flush();
+  openShare({ id: cloud.id, title: deck.title, role: cloud.role, toast });
+};
+
+/* ---- routing ---- */
+async function route() {
+  const m = /^\/e\/([A-Za-z0-9_-]{16})\/?$/.exec(location.pathname);
+  if (m) return enterEditor(m[1]);
+  if (account.email && account.configured) { await leaveEditor(); setMode('home'); home.show(); return; }
+  await leaveEditor();
+  setMode('editor');
   let start = null;
   try {
     const last = localStorage.getItem('decks:last'); if (last) start = await store.getDeck(last);
+    if (start?.cloud) start = null;
     if (!start) start = (await store.listDecks())[0];
   } catch (e) { console.warn('storage unavailable', e); }
   if (!(start && await openDeck(start))) await freshDeck();
+}
+
+/* ---------------- boot ---------------- */
+(async () => {
+  await refreshAccount();
+  const params = new URLSearchParams(location.search);
+  paintAccount();
+  onAccount(() => paintAccount());
+  await route();
   document.documentElement.dataset.ready = '1';
-  window.__editor = { get deck() { return deck; }, select, present, flush, move, closeMenu };
+  window.__editor = { get deck() { return deck; }, get cloud() { return cloud; }, select, present, flush, move, closeMenu, go, account, home, applyRemote };
+  if (params.get('signin') === '1' && !account.email) {
+    const next = params.get('next') || '';
+    history.replaceState(null, '', location.pathname + (next ? `?next=${encodeURIComponent(next)}` : ''));
+    startSignIn({ reason: 'Sign in to open this deck. We email you a 6-digit code, no password.', next });
+  }
+  if (params.get('signin') === '1' && account.email) { const next = params.get('next'); if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) location.replace(next); }
 })();

@@ -1,17 +1,26 @@
-/* Owner sign-in by email link. me: GET. request: POST {email, deck?}. verify: POST {token} (GET only forwards to the /signin page,
-   because mail scanners prefetch links). logout: POST (revokes every session issued so far).
+/* Sign-in by emailed link or 6-digit code.
+     me:      GET                      { configured, email, owner }
+     request: POST {email}             emails a code and a link (the answer never depends on who is allowed); sets the pre-auth cookie
+     code:    POST {email, code}       sign in with the code (5 attempts, 10 minutes; only from the browser that asked: pre-auth cookie)
+     verify:  POST {token}             sign in with the link (GET only forwards to /signin: mail scanners prefetch links)
+     logout:  POST {everywhere?}       revokes this session (or every session)
    Responses never reveal whether an email is allowed, how long it took, or which settings are missing. */
 import { waitUntil } from '@vercel/functions';
-import { APP_URL, json, readBody, sameOrigin, rate, clientIp, goodSecret } from '../../lib/http.js';
+import { APP_URL, json, readBody, sameOrigin, clientIp, goodSecret } from '../../lib/http.js';
 import { sendMail, mailConfigured } from '../../lib/mail.js';
-import { signInEmail, cleanDeckTitle } from '../../lib/emails.js';
-import { getStore, blobConfigured } from '../../lib/blob.js';
-import { allowed, normEmail, limitKey, validEmail, loginToken, readLogin, sessionCookie, clearCookie, getOwner, currentOwner, revokeSessions, signupOpen, ownerList, TOKEN_MINUTES } from '../../lib/auth.js';
+import { signInEmail } from '../../lib/emails.js';
+import { privateConfigured } from '../../lib/blob.js';
+import { dbConfigured } from '../../lib/db.js';
+import { limit, peek } from '../../lib/limits.js';
+import { migrateLegacy } from '../../lib/legacy.js';
+const DAY = 86400_000;
+import { allowed, normEmail, limitKey, validEmail, canSignIn, startLogin, redeemLink, redeemCode, startSession, clearCookie, currentUser, revokeSession, revokeRaw, retireOthers, newNonce, preCookie, readPre, signupOpen, ownerList, TOKEN_MINUTES } from '../../lib/auth.js';
 
 /* Names of what is missing: for the server log only. Clients get `configured: false` and nothing more. */
 export function missingConfig() {
   const m = [];
-  if (!blobConfigured()) m.push('BLOB_STORE_ID or BLOB_READ_WRITE_TOKEN');
+  if (!dbConfigured()) m.push('DATABASE_URL');
+  if (!privateConfigured()) m.push('PRIVATE_BLOB_STORE_ID');
   if (!goodSecret(process.env.SESSION_SECRET)) m.push('SESSION_SECRET');
   if (process.env.OWNER_KEY && !goodSecret(process.env.OWNER_KEY)) m.push('OWNER_KEY');
   if (!mailConfigured()) m.push('RESEND_API_KEY');
@@ -26,20 +35,21 @@ export default async function handler(req, res) {
   try {
     if (action === 'me') return await me(req, res);
     if (action === 'request') return await request(req, res);
+    if (action === 'code') return await code(req, res);
     if (action === 'verify') return await verify(req, res);
     if (action === 'logout') return await logout(req, res);
     return json(res, 404, { error: 'not found' });
   } catch (e) {
-    console.error('auth error', e?.code || e?.message || 'unknown');   // no emails or tokens in logs
-    return json(res, e?.code === 'NO_SECRET' || e?.code === 'NO_BLOB' ? 503 : 502, { error: 'unavailable' });
+    console.error('auth error', e?.code || e?.message || 'unknown');   // no emails, codes or tokens in logs
+    return json(res, ['NO_SECRET', 'NO_DB', 'NO_BLOB'].includes(e?.code) ? 503 : 502, { error: 'unavailable' });
   }
 }
 
 async function me(req, res) {
   const missing = missingConfig();
   if (missing.length) { logMissing(missing); return json(res, 200, { configured: false, email: null }); }
-  const owner = await currentOwner(req);
-  return json(res, 200, { configured: true, email: owner?.email || null });
+  const u = await currentUser(req);
+  return json(res, 200, { configured: true, email: u?.email || null, owner: !!u?.owner });
 }
 
 async function request(req, res) {
@@ -49,21 +59,52 @@ async function request(req, res) {
   if (missing.length) { logMissing(missing); return json(res, 503, { error: 'unavailable', configured: false }); }
   const body = readBody(req, 1000);
   const email = normEmail(body?.email);
-  const deck = cleanDeckTitle(body?.deck);   // optional: only names what is being published in the email; same work whether or not it is given
+  // nothing else from the request goes into the email: a stranger types the address, so the mail is the same generic text for everyone
   if (!validEmail(email)) return json(res, 400, { error: 'email' });
   // limits count every attempt, allowed or not, so the answer never depends on who is on the list
-  if (!rate('e:' + limitKey(email), 5, 3600_000) || !rate('i:' + clientIp(req), 20, 3600_000)) return json(res, 429, { error: 'slow down' });
-  // the same work for everyone; only the mail is conditional, and it is sent after the response so timing tells nothing
-  const { token } = loginToken(email);
-  const ok = allowed(email);
+  // (the pair limit stops one address from using up an address's whole budget; it is lower than the per-address one on purpose)
+  if (!(await limit('e:' + limitKey(email), 10, 3600_000)) || !(await limit('ep:' + clientIp(req) + '|' + limitKey(email), 3, 3600_000)) || !(await limit('i:' + clientIp(req), 20, 3600_000))) return json(res, 429, { error: 'slow down' });
+  // the same work for everyone; only the mail is conditional, and it is sent after the response so timing tells nothing.
+  // The code is bound to this browser: a cookie nonce, whose hash is stored with the row.
+  const nonce = newNonce();
+  const { token, code } = await startLogin(email, nonce);
+  res.setHeader('Set-Cookie', preCookie(nonce));
+  const ok = await canSignIn(email);
   const link = `${APP_URL()}/signin?token=${token}`;   // a page, not the API: opening it consumes nothing
   const work = (async () => {
     if (!ok) return;
-    try { await sendMail({ to: email, ...signInEmail({ link, minutes: TOKEN_MINUTES, deck }) }); } catch (e) { console.error('mail error', e?.message); }
+    try { await sendMail({ to: email, ...signInEmail({ link, code, minutes: TOKEN_MINUTES }) }); } catch (e) { console.error('mail error', e?.message); }
   })();
   waitUntil(work);
   json(res, 200, { ok: true });
   await work;   // locally (no Vercel runtime) this keeps the work attached to the request; the response is already sent
+}
+
+async function finish(req, res, email) {
+  await revokeRaw(req);       // whoever was signed in on this browser is signed out: a different account never inherits their session
+  await retireOthers(email);  // every other unused code and link for this address is spent now
+  const s = await startSession(email);
+  res.setHeader('Set-Cookie', s.cookie);
+  if (allowed(email)) {   // published decks from before accounts move into the account, after the response
+    const work = migrateLegacy({ id: s.userId, email, owner: true }).catch((e) => console.error('legacy migration error', e?.message));
+    waitUntil(work);
+  }
+  return json(res, 200, { ok: true, email });
+}
+
+async function code(req, res) {
+  if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+  if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
+  if (missingConfig().length) return json(res, 503, { error: 'unavailable', configured: false });
+  const b = readBody(req, 500);
+  const email = normEmail(b?.email), c = typeof b?.code === 'string' ? b.code.replace(/\s+/g, '') : '';
+  if (!validEmail(email) || !/^\d{6}$/.test(c)) return json(res, 400, { error: 'code' });
+  if (!(await limit('ce:' + limitKey(email), 30, 3600_000)) || !(await limit('ci:' + clientIp(req), 60, 3600_000))) return json(res, 429, { error: 'slow down' });
+  // a daily cap on failed codes per address, counted only for real attempts (a row of this browser), so strangers cannot use it up
+  if (!(await peek('cf:' + limitKey(email), 40, DAY))) return json(res, 429, { error: 'slow down' });
+  const r = await redeemCode(email, c, readPre(req));
+  if (!r.email) { if (r.counted) await limit('cf:' + limitKey(email), 40, DAY); return json(res, 400, { error: 'code' }); }
+  return finish(req, res, r.email);
 }
 
 async function verify(req, res) {
@@ -77,22 +118,18 @@ async function verify(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'method' });
   if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
   if (missingConfig().length) return json(res, 503, { error: 'unavailable', configured: false });
-  const p = readLogin(String(readBody(req, 700)?.token || ''));
-  if (!p || !allowed(p.e) || !/^[A-Za-z0-9_-]{8,40}$/.test(p.n || '')) return json(res, 400, { error: 'link' });
-  // single use: the first request to write the marker wins
-  const first = await getStore().putNew(`auth/used/${p.n}`, '1', { contentType: 'text/plain' });
-  if (!first) return json(res, 400, { error: 'link' });
-  res.setHeader('Set-Cookie', sessionCookie(p.e));
-  return json(res, 200, { ok: true, to: '/' });
+  if (!(await limit('vi:' + clientIp(req), 60, 3600_000))) return json(res, 429, { error: 'slow down' });
+  const who = await redeemLink(String(readBody(req, 700)?.token || ''));   // single use: the first request to flip used_at wins
+  if (!who) return json(res, 400, { error: 'link' });
+  return finish(req, res, who);
 }
 
 async function logout(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'method' });
   if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
   res.setHeader('Set-Cookie', clearCookie());
-  const owner = getOwner(req);
-  if (owner) {
-    try { await revokeSessions(owner); } catch (e) { console.error('revoke error', e?.message); return json(res, 502, { error: 'unavailable' }); }
-  }
+  res.setHeader('Clear-Site-Data', '"cache", "storage"');   // nothing of the account stays readable in this browser (HTTP cache, IndexedDB, localStorage)
+  const u = await currentUser(req);
+  if (u) await revokeSession(u, readBody(req, 100)?.everywhere === true);
   return json(res, 200, { ok: true });
 }

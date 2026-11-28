@@ -1,15 +1,18 @@
 # Decks (working name)
 
-Upload the slides you already have (a PDF from PowerPoint, Keynote, Google Slides or Canva) and present them like a product-launch film: cinematic transitions (Reveal), zoom and spotlight focus steps, line-by-line statement slides, a presenter view, and an unlisted share link.
+Upload the slides you already have (a PDF from PowerPoint, Keynote, Google Slides or Canva) and present them like a product-launch film: cinematic transitions (Reveal), zoom and spotlight focus steps, line-by-line statement slides, a presenter view, and Google-style sharing.
 
-Plain static HTML/CSS/ES modules plus four Vercel functions (publish API, viewer, sign-in, daily cleanup). No framework, no build step.
+**Try first, sign in to save.** Anyone can import and edit on their own device with no account. Signing in (an emailed 6-digit code or link, no password) moves those decks into the account: private by default, on every device you sign in on, shared by email as *Can view* or *Can edit*, or by *Anyone with the link can view*. Decks are stored as Yjs documents (so Phase B, live co-editing, only adds a transport and presence). See `SECURITY.md` for the access model.
+
+Plain static HTML/CSS/ES modules plus six Vercel functions (deck API, viewer, image route, sign-in, daily cleanup) on Neon Postgres and Vercel Blob. The only build step is `npm run build`, which bundles Yjs into `public/vendor/yjs/doc.js` (committed).
 
 ```
 npm install
 npm run make:pdfs     # test PDFs in out/ (needs Chrome + ../holeshot puppeteer-core)
-npm run dev           # http://localhost:3100, mimics Vercel routing, in-memory Blob + logged mailer
-npm test              # API and security tests (no browser)
+npm run dev           # http://localhost:3100, mimics Vercel routing; PGlite (Postgres), in-memory Blob stores and a logged mailer
+npm test              # unit + API + authorisation matrix tests on PGlite (no browser)
 npm run e2e           # Chrome end-to-end, screenshots in out/shots (no network needed: PDF.js and Reveal are self-hosted)
+npm run build         # bundle Yjs + y-indexeddb + the deck mapping into public/vendor/yjs/doc.js (commit the result)
 npm run vendor        # re-copy pdfjs-dist and @brightkumedzro/reveal from node_modules into public/vendor (commit the result)
 ```
 
@@ -17,50 +20,59 @@ npm run vendor        # re-copy pdfjs-dist and @brightkumedzro/reveal from node_
 
 | Path | What |
 | --- | --- |
-| `public/index.html`, `js/editor/*` | The editor (PDF.js import, IndexedDB autosave, steps, statements, present, publish) |
-| `public/js/player/*`, `css/viewer.css` | The player, shared by the public viewer and present mode (about 16 KB gzipped, JS and CSS together; `focus.js` and `fx2.js` are loaded only by decks that use them) |
-| `public/js/editor/{menu,kinds,fxpicker}.js` | Menus and bottom sheets, the focus-step kinds, the transition picker |
-| `public/js/player/schema.js` | The deck format and validator, shared by browser and server |
-| `public/presenter.html`, `js/presenter.js` | Presenter view (BroadcastChannel remote) |
-| `api/decks.js`, `api/d.js`, `api/auth/[action].js` | Publish API, public viewer page (og tags), sign-in |
-| `api/cleanup.js`, `lib/cleanup.js` | Daily housekeeping (see Schedules below) |
-| `lib/*` | Blob store, stateless auth (signed tokens), mail, validation |
-| `public/vendor/*` | Third-party browser code, served from our own origin (see Self-hosted code) |
+| `public/index.html`, `js/editor/app.js` | The editor and the Decks home (one page; `/` and `/e/<id>`): PDF.js import, steps, statements, present |
+| `js/editor/{account,share,home,sync}.js` | Sign-in dialog and account state, the Share dialog, the home grid, cloud sync (Yjs over HTTP) |
+| `js/ui/select.js` | The one dropdown component (there is no native select anywhere) |
+| `js/doc/ydeck.js` | The deck as a Yjs document: JSON to Y and back, strict shape check (shared by the browser bundle and the server) |
+| `js/player/*`, `css/viewer.css` | The player, shared by the viewer and present mode (about 16 KB gzipped) |
+| `js/player/schema.js` | The deck format and validator, shared by browser and server |
+| `api/decks.js` (`lib/deckroutes.js`) | The deck API: list, create, meta, members, general access, updates, images |
+| `api/d.js`, `api/a/[id]/[file].js` | The viewer page (and "You need access"), the authenticated image route |
+| `api/auth/[action].js` | me, request (email a code and a link), code, verify, logout |
+| `api/cleanup.js`, `lib/cleanup.js` | Daily housekeeping |
+| `lib/{db,auth,decks,limits,legacy,blob}.js` | Postgres schema, sessions and codes, access and the update log, DB rate limits, migration of pre-account decks, Blob stores |
 
-Rewrites in `vercel.json`: `/api/decks/:path*` to `/api/decks?__path=`, `/d/:id` to `/api/d?id=`. 4 functions, region `lhr1`.
+Rewrites in `vercel.json`: `/api/decks/:path*` to `/api/decks?__path=`, `/d/:id` to `/api/d?id=`, `/e/:id` to the editor page. Six functions, region `lhr1`.
 
 ## Environment variables
 
 | Name | Needed for |
 | --- | --- |
-| `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | Vercel Blob (public store). Connecting the store in the dashboard sets `BLOB_STORE_ID` (OIDC auth, no secret to copy); a classic read-write token also works. Server only. |
-| `SESSION_SECRET` | **32+ random characters**; signs sign-in links and sessions. Shorter values are refused. |
-| `OWNER_KEY` | **32+ random characters. Set it before the first publish and never rotate it.** Owner ids (stored with every deck) are derived from it, so rotating `SESSION_SECRET` does not orphan published decks. If unset it falls back to `SESSION_SECRET`, which then must never change either (a warning, not a migration: the product is pre-launch). |
-| `SESSION_SECRET_PREVIOUS` | Optional, 32+ characters. During a rotation of `SESSION_SECRET`, set it to the old value so existing sessions and sign-in links keep verifying; remove it after 30 days (the session lifetime). |
-| `ALLOWED_OWNERS` | Comma-separated emails allowed to sign in and publish. **Sign-up fails closed**: empty or unset means nobody can sign in. |
-| `SIGNUP` | `open` lets any address that can receive email sign in. Off unless you set exactly that. |
-| `RESEND_API_KEY` | Emails the sign-in link |
-| `APP_URL` | e.g. `https://decks.brightkumedzro.com`. **Set it per environment** (production, preview, local): it is used in sign-in links and viewer URLs, and a wrong value on a preview sends links to the wrong site. |
-| `CRON_SECRET` | 16+ random characters. Vercel sends it to the daily cleanup schedule; without it `/api/cleanup` refuses every request. |
+| `DATABASE_URL` | Neon Postgres (pooled): accounts, decks, the update log, rate limits. Tables are created on first use. `DATABASE_URL_UNPOOLED` is reserved for Phase B (LISTEN/NOTIFY) and unused. |
+| `PRIVATE_BLOB_STORE_ID` | The private Vercel Blob store for deck images (OIDC auth, no secret to copy; `@vercel/blob` resolves the token). |
+| `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | The old public store: only to keep decks published before accounts working until their owner signs in (then they move). |
+| `SESSION_SECRET` | **32+ random characters**; signs sign-in links, keys the code HMAC and the rate-limit keys. |
+| `OWNER_KEY` | 32+ characters. Only used to find decks published before accounts (owner ids were derived from it). Keep it unchanged until every old owner has signed in once. |
+| `SESSION_SECRET_PREVIOUS` | Optional rotation aid for signed sign-in links. |
+| `ALLOWED_OWNERS` | Comma-separated emails allowed to sign in and create decks. **Fails closed**: empty or unset means nobody (invitees can still sign in, see below). |
+| `INVITEES_MAY_SIGN_IN` | On unless set to `0`: an address with a deck invite may sign in even if not on `ALLOWED_OWNERS`; it can open what was shared with it, and cannot create decks. |
+| `SIGNUP` | `open` lets any address that can receive email sign in and own decks. Off unless you set exactly that. |
+| `RESEND_API_KEY` | Emails the sign-in code and link, and invites |
+| `APP_URL` | e.g. `https://decks.brightkumedzro.com`. **Set it per environment**: used in emails and links. |
+| `CRON_SECRET` | 16+ characters; the daily cleanup refuses without it. |
 | `FROM_NOREPLY`, `BLOB_BASE_URL` | Optional overrides |
 
-If Blob or the auth variables are missing, Publish says only that publishing is not set up (the server log names what is missing, never the values), and everything else works locally.
+If the database, the private store or the mailer is missing, sign-in says only that it is not set up (the server log names what is missing, never the values), and everything on the device still works.
 
-### Sessions and logout
+### Data model (Postgres)
 
-Sessions are signed cookies (`__Host-decks_session`: Secure, Path=/, no Domain) carrying an issue time. Logout writes `auth/revoked/<ownerId>` to Blob, and every session issued before that moment is refused on the next request, on every device. Removing an address from `ALLOWED_OWNERS` ends its access at once.
+`users`; `sessions` (SHA-256 of the cookie token, revocable); `login_tokens` (one row per sign-in email: HMAC of the code, attempts, expiry); `decks` (id = 96 random bits, owner, title/cover/slide count/referenced images/list preview mirrored from the document, `head_seq` = the log position the compare-and-append moves, `general_access` restricted | link_view, soft delete); `deck_members` (deck, email, nullable user_id until they sign in, role view | edit); `deck_updates` (n = position in the deck's log, handed out under the deck row's lock; Yjs update, user) and `deck_snapshots` (compaction: every 200 updates or 1 MB the log is folded into a snapshot and the folded updates are deleted); `rate_limits` (fixed-window counters shared by all instances, hashed keys). Changes from the first sketch: `decks.cover`, `title` and `slide_count` are mirrored for the home grid; one `login_tokens` table covers both the link and the code (the link names the row, the code is checked against it); sessions use a random token rather than a signed cookie so they can be revoked one by one.
 
-### Storage layout (Blob)
+### Images
 
-`decks/<id>/{meta.json,deck.json,a/<assetId>.<ext>}` (one file per asset id; the preview card is named after its content, `og<hash>`, so a changed first slide never shows a stale image), `owners/<ownerId>/<deckId>` (index of an owner's decks: powers the Published list in the Decks dialog and unpublishing without a local copy), `auth/used/<nonce>`, `auth/revoked/<ownerId>`.
+Private Blob store, `decks/<deckId>/a/<sha256[:32]>.<ext>`, uploaded once per hash (same picture, same name, no second upload), sniffed and validated by `lib/deckfmt.js` (PNG/JPEG/WebP structure, 4096 px, 4 MB). Delivery is an authenticated proxy, `/api/a/<deckId>/<hash>.<ext>`, not presigned URLs: a presigned URL is a bearer link that keeps working for a removed member until it expires, is unique per request (no shared cache), leaks through logs and referrers, and would put the storage origin in the CSP. The proxy checks access in the database on every request; restricted decks answer `private, no-cache` with an ETag (revalidated, access re-checked), "Anyone with the link" decks `public, s-maxage=15`.
 
 ### Schedules
 
-`vercel.json` declares a daily `cleanup` schedule (03:00 UTC, path `/api/cleanup`, GET). It deletes deck folders that never got a `deck.json` and are older than 24 h (a publish whose upload failed and was never resumed), their index entries, and old single-use sign-in markers. It is a path schedule, so it relies on `CRON_SECRET`; to switch to a private function target, wrap the handler with `@vercel/schedules` and add the `schedule/v1beta` trigger.
+`vercel.json` declares a daily `cleanup` schedule (03:00 UTC, path `/api/cleanup`, GET; needs `CRON_SECRET`). It purges decks deleted more than a week ago (rows and images), spent sign-in rows, old sessions and stale rate-limit counters, and deletes images no deck names after 24 hours, and sweeps unfinished uploads and migrated leftovers in the old public store.
 
-### Abuse limits (do this at launch)
+### Abuse limits
 
-In-function limits are per serverless instance and only blunt bursts. **At launch add a Vercel WAF rate-limit rule on `/d/*` and `/api/*`** (for example 60 requests per minute per IP on `/d/*`, 30 on `/api/*`). The viewer already ignores query strings (`/d/<id>?x=y` is redirected with a 301 to `/d/<id>`; there is no allow-list), validates the id before touching Blob, reads `deck.json` through the Blob CDN (cached 60 s; edits can take up to about 90 s to show), caches misses for 60 s, and has a per-IP backstop of 120 requests a minute.
+Rate limits live in Postgres and are shared by every instance (see `SECURITY.md`). Image reads are limited per deck and address there too, but each costs a write: still add a Vercel WAF rate-limit rule on `/d/*`, `/api/a/*` and `/api/*` at launch.
+
+### Sync
+
+Phase A transport is HTTP: the editor keeps the deck as a Yjs document in this browser (y-indexeddb), pushes new local updates debounced about 300 ms (`POST /api/decks/:id/updates`) and polls for others' while the tab is visible (`GET ...?since=N`): every 2 s after a change, backing off to every 15 s while nothing happens, not at all while the tab is hidden. The server validates every update (see `SECURITY.md`). Offline edits stay in the browser and sync when the connection returns. Phase B swaps the poll for a WebSocket (Postgres LISTEN/NOTIFY on `DATABASE_URL_UNPOOLED`) and adds presence; the storage does not change.
 
 ## Deck format
 
@@ -76,28 +88,28 @@ Arrow keys or PageUp/PageDown change slide (when focus is not in a field). Alt+U
 
 ## Illustrations (Storyset): slots to fill
 
-Files in `public/img/illustrations/` are **placeholders** (simple accent-blue shapes). Replace each with the Storyset illustration, recoloured to `#33adff`, optimised SVG (SVGO) or WebP, about 400x260, same file name (use `.svg`, or change the extension in `app.js`, `publish.js`, `api/d.js`). Download from storyset.com in the style named; the free licence requires the attribution already in the editor footer and the viewer.
+Files in `public/img/illustrations/` are **placeholders** (simple accent-blue shapes). Replace each with the Storyset illustration, recoloured to `#33adff`, optimised SVG (SVGO) or WebP, about 400x260, same file name (use `.svg`, or change the extension in `app.js`, `home.js`, `api/d.js`). Download from storyset.com in the style named; the free licence requires the attribution already in the editor footer and the viewer.
 
 | Slot (file) | Where it shows | Suggested search on storyset.com | Style |
 | --- | --- | --- | --- |
 | `empty-decks.svg` | Empty editor, empty Decks list | "presentation" or "empty" | Rafiki |
 | `import-failed.svg` | Not a PDF, unreadable PDF, import stopped | "file error" / "error 404" | Amico |
 | `too-many-pages.svg` | Over 80 pages, PDF too big | "documents" / "files" | Pana |
-| `not-found.svg` | Published link not found | "page not found" | Rafiki |
-| `offline.svg` | Server unreachable when publishing | "no connection" / "offline" | Cuate |
-| `publish-not-configured.svg` | Publish not set up on the server | "settings" / "configuration" | Bro |
+| `not-found.svg` | You need access / link not found | "page not found" | Rafiki |
+| `offline.svg` | Server unreachable | "no connection" / "offline" | Cuate |
+| `publish-not-configured.svg` | Sign-in not set up on the server | "settings" / "configuration" | Bro |
 
 ## Security notes
 
 - PDFs are untrusted: PDF.js 6.5.438 (CVE-2024-4367 was fixed in 4.2.67), `isEvalSupported: false`, worker only, file size, page count and page size limits, and a time limit on opening, getPage, text, links and render; on timeout or cancel the loading task is destroyed so the worker dies.
 - Link hotspots allow only http, https, mailto; opened with `rel="noopener noreferrer"`, destination shown on hover and focus.
 - Deck JSON (IndexedDB, server, viewer) is validated by `schema.js`; text is only rendered with `textContent`; og tags are HTML-escaped.
-- Publish API: signed session, owner check on every deck route (other owners get 404), random 16-char ids, real-structure image checks (PNG chunks to IEND, JPEG markers to EOI, WebP RIFF size and VP8/VP8L/VP8X chunk; at most 4096 x 4096; any trailing data refused, so polyglots fail), 4 MB per image, 40 MB and 80 slides per deck, server-made blob names, rate limits (best effort per instance), speaker notes never published.
+- Deck API: session on every route, role checked per request in the database (other people get 404), random 96-bit ids, every Yjs update validated server side, real-structure image checks (PNG chunks to IEND, JPEG markers to EOI, WebP RIFF size and VP8/VP8L/VP8X chunk; at most 4096 x 4096; any trailing data refused), 4 MB per image, 40 MB and 80 slides per deck, content-hash image names, database rate limits. See SECURITY.md.
 - Strict CSP (no inline scripts); presenter messages validated by shape and deck id.
-- Headers on every route, the viewer included: nosniff, Referrer-Policy, Permissions-Policy (everything off except `fullscreen`, `autoplay` and `clipboard-write` for this origin, which Present mode and Copy link need), HSTS 2 years, COOP same-origin, X-Frame-Options. The editor CSP allows only this origin (`script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`, no blob store at all, because the editor never loads published images). The viewer page sets its own CSP in `api/d.js` and allows images only from this project's Blob store origin, derived from `BLOB_BASE_URL` or the token (`https://<storeid>.public.blob.vercel-storage.com`); the tests use the stand-in's origin.
+- Headers on every route, the viewer included: nosniff, Referrer-Policy, Permissions-Policy (everything off except `fullscreen`, `autoplay` and `clipboard-write` for this origin, which Present mode and Copy link need), HSTS 2 years, COOP same-origin, X-Frame-Options. The editor CSP allows only this origin (`script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`, no storage origin at all: images are blob: URLs or this origin's `/api/a`). The viewer page sets its own CSP in `api/d.js` (scripts and images from this origin only; images come through `/api/a`).
 - Login CSRF: the sign-in page shows who the link signs in as (`a•••@domain`) before the button works.
 - Sign-in timing: the mail is sent after the response (`waitUntil`), so allowed and unknown addresses answer in the same time.
-- Known gaps: rate limits are per serverless instance; magic-link single use relies on a Blob marker (tiny race); the viewer allows only `frame-ancestors 'none'` for now.
+- Known gaps: see the end of SECURITY.md.
 
 ## Self-hosted code
 
@@ -105,15 +117,18 @@ No third-party script runs on the app origin. `public/vendor/pdfjs` (pdfjs-dist 
 
 ## Privacy
 
-Slides stay on the device until you publish. The only third party the pages talk to is Google Fonts (editor, sign-in page and the **viewer page**, which loads the deck's chosen font from fonts.googleapis.com and fonts.gstatic.com; that request exposes the viewer's IP address to Google). Self-host the four fonts if that matters for your audience. Published decks are unlisted (noindex, random 16-character ids), not private: anyone with the link can view them.
+Slides stay on the device until you sign in; after that they are stored in your account (private Blob store and Postgres) and only the people you share with, or anyone with the link when you choose that, can see them. The only third party the pages talk to is Google Fonts (editor, sign-in page and the viewer page, which loads the deck's chosen font from fonts.googleapis.com and fonts.gstatic.com; that request exposes the viewer's IP address to Google). Self-host the four fonts if that matters for your audience.
 
 ## Light and dark theme
 
 `public/css/theme.css` holds the tokens (light default; the dark values are Decks' original look). `public/theme.js` is loaded synchronously in the `<head>` of every page (external, so the CSP stays free of inline script): it sets `data-theme` on `<html>` from `localStorage["theme"]` or, with no saved choice, from the system setting, and follows the system live until the sun/moon switch is clicked. Slides, the editor stage and the present/viewer letterbox are never themed (cinema stays dark); the viewer's controls and badge are. Each illustration has a dark recolour (`public/img/illustrations/*.svg`) and a light original (`light/*.svg`); both `<img>` are lazy and CSS shows the right one. `npm run contrast` checks WCAG AA for every token pair in both themes (also part of `npm test`).
 
-## Publish, sign-in and sharing flow
+## Sign-in and sharing flow
 
-- Publish asks for an email, then the dialog waits: the sign-in link, opened in any tab of the same browser, tells the waiting tab (BroadcastChannel `decks-auth`, `storage` event as fallback, a 3 s poll as last resort) and publishing continues by itself. The sign-in page says "your deck is publishing in your other Decks tab", or, if no tab answers (phone, other browser), where to go instead.
-- `POST /api/auth/request` accepts an optional `deck` title (80 characters, control characters stripped, escaped in the email). No user image is ever put in the sign-in email.
-- The first successful publish of a deck emails the owner a "Your deck is live" message with the cover card (max 10 per owner per hour). Updates send nothing.
-- Share dialog: copy link, Open, native Share, and "Share by email" (`POST /api/decks/:id/share`, up to 10 addresses per send, 30 recipients/hour and 100/day per owner, 100/hour across everyone, one email per recipient, Reply-To is the owner). Recipients are never stored on the server or in Blob; the editor keeps a local "Shared with" list in IndexedDB with the deck.
+- **Sign-in**: the dialog emails a 6-digit code and a link. Type the code in the dialog (only in the browser that asked for it: a short-lived cookie binds it; 5 wrong attempts, 10 minutes), or open the link anywhere: the sign-in page shows who it signs in as (`a•••@domain`) before the button works, then tells the waiting tab by BroadcastChannel (`storage` event and a 3 s poll as fallbacks). Local decks move into the account at sign-in; a deck that was published before keeps its `/d/<id>` link.
+- **Share** (one button, no publish step): people (chips, paste lists, *Can view* / *Can edit*, optional note, "Notify people"), a member list with role change and "Remove access", and General access (*Restricted* or *Anyone with the link can view*). Copy link always works; with Restricted it works only for people who have access. Editors see the dialog read-only. Invitees sign in with the invited address (the "Shared with me" tab lists their decks). Viewers see changes on their next load.
+- **Emails** (`lib/emails.js`): the sign-in email leads with the code; the invite says "shared" or "invited you to edit" with the sender, optional note and a deck card (the cover only for open-link decks, since a private image cannot go in an email). There is no "your deck is live" email: sharing is not a publish step any more, so nothing happens that deserves one.
+
+## Dropdowns
+
+There is no native select element anywhere in the app (a test fails if one appears). `public/js/ui/select.js` is the one dropdown: a button with a popover listbox in the menus' look, full keyboard (Enter/Space/Arrows open, Up/Down/Home/End/PageUp/PageDown, typeahead, Enter selects, Esc closes and returns focus, Tab closes), click outside closes, flips above near the bottom of the window, bottom sheet at 640 px and narrower, optional one-line descriptions and icons, both themes, reduced motion.

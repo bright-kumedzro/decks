@@ -14,7 +14,9 @@ export async function startDev({ port = 3100, persist = false, quiet = false, en
   process.env.APP_URL = `http://localhost:${port}`;
   process.env.SESSION_SECRET ||= 'dev-secret-dev-secret-dev-secret';
   Object.assign(process.env, env);
-  const { __setStore, memoryStore } = await import('../lib/blob.js');
+  const { __setStore, memoryStore, __setPrivate, memoryPrivate } = await import('../lib/blob.js');
+  const { __setSql } = await import('../lib/db.js');
+  const { memSql } = await import('./lib/pg.mjs');
   const { __setMailer } = await import('../lib/mail.js');
   const store = memoryStore(`http://localhost:${port}/__blob/`);
   const dataFile = join(root, '.devdata', 'blob.json');
@@ -22,6 +24,8 @@ export async function startDev({ port = 3100, persist = false, quiet = false, en
   const save = () => { if (!persist) return; mkdirSync(dirname(dataFile), { recursive: true }); writeFileSync(dataFile, JSON.stringify(Object.fromEntries([...store.files].map(([k, f]) => [k, { b: f.body.toString('base64'), t: f.contentType }])))); };
   for (const m of ['put', 'putNew', 'del']) { const f = store[m].bind(store); store[m] = async (...a) => { const r = await f(...a); save(); return r; }; }
   __setStore(store);
+  const priv = memoryPrivate(); __setPrivate(priv);
+  const sql = await memSql(persist ? join(root, '.devdata', 'pg') : undefined); __setSql(sql);
   const mails = [];
   __setMailer(async (m) => { mails.push({ ...m, at: Date.now() }); if (!quiet) console.log(`[mail] to ${m.to}: ${m.subject}\n${m.text}\n`); });
 
@@ -82,11 +86,11 @@ export async function startDev({ port = 3100, persist = false, quiet = false, en
         return await mods.get(m.r.file).default(req, res);
       }
       if (url.pathname.startsWith('/api/')) { res.statusCode = 404; return res.end('{}'); }
-      serveStatic(join(root, 'public'), url.pathname, res);
+      serveStatic(join(root, 'public'), path !== url.pathname ? path : url.pathname, res);   // a rewrite to a static file (/e/<id> -> /index.html)
     } catch (e) { console.error('dev error', e); if (!res.headersSent) res.statusCode = 500; res.end('error'); }
   });
   await new Promise((r) => app.listen(port, r));
-  return { app, store, mails, close: () => new Promise((r) => { app.closeAllConnections?.(); app.close(r); }) };
+  return { app, store, priv, sql, mails, close: () => new Promise((r) => { app.closeAllConnections?.(); app.close(r); }) };
 }
 
 function resolveStatic(pathname) {

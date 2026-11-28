@@ -110,3 +110,8 @@
 .dk-fs-rm .dk-blur { transition: opacity .25s; -webkit-backdrop-filter: blur(calc(var(--u, 8px) * 1.1)); backdrop-filter: blur(calc(var(--u, 8px) * 1.1)); }
 .dk-fs-rm .dk-cover, .dk-fs-rm .dk-cover.on { clip-path: none; transition: opacity .25s; }
 .dk-fs-rm .dk-lens, .dk-fs-rm .dk-lens.on { transform: none; transition: opacity .25s; }
+
+/* Owners and editors get a quiet "Edit" link on the viewer */
+.dk-edit { position: fixed; left: 14px; top: 14px; z-index: 30; display: inline-grid; place-items: center; height: 34px; padding: 0 14px; border-radius: 999px; background: var(--chrome-bg, rgba(12,12,12,.78)); color: var(--chrome-ink, #f4f4f5); border: 1px solid var(--chrome-line, rgba(255,255,255,.2)); font: 700 13px/1 system-ui, sans-serif; text-decoration: none; backdrop-filter: blur(8px); }
+.dk-edit:hover { background: var(--chrome-hover, rgba(255,255,255,.12)); }
+.dk-edit:focus-visible { outline: 3px solid var(--accent-text, #33adff); outline-offset: 2px; }

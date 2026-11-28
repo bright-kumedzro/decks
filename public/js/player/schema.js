@@ -43,10 +43,11 @@ function theme(t, fb) {
 }
 
 /* opts.assetUrl(url) -> boolean: when given, every asset must have a url it accepts (published decks).
-   opts.local: keep id, notes and publish info (a deck on the owner's own device). Throws a 400 error on a malformed deck. */
+   opts.local: keep id, notes and publish info (a deck on the owner's own device).
+   opts.cloud: an account deck (the shape stored in the Yjs document): notes and asset type/size kept, no urls, no id. Throws a 400 error on a malformed deck. */
 export function cleanDeck(d, opts = {}) {
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw bad('Not a deck.');
-  if (!Array.isArray(d.slides) || d.slides.length < (opts.local ? 0 : 1)) throw bad('A deck needs at least one slide.');
+  if (!Array.isArray(d.slides) || d.slides.length < (opts.local || opts.cloud ? 0 : 1)) throw bad('A deck needs at least one slide.');
   if (d.slides.length > LIMITS.slides) throw bad(`Decks can have up to ${LIMITS.slides} slides.`);
   const assets = {};
   const entries = d.assets && typeof d.assets === 'object' && !Array.isArray(d.assets) ? Object.entries(d.assets) : [];
@@ -68,7 +69,7 @@ export function cleanDeck(d, opts = {}) {
     // a kind from a newer version is kept (and skipped by the player); anything that is not a plain lowercase word is dropped
     const kindOf = (k) => (k === undefined ? 'zoom' : STEP_KINDS.includes(k) ? k : typeof k === 'string' && KIND.test(k) ? k : null);
     out.steps = (Array.isArray(s.steps) ? s.steps : []).slice(0, LIMITS.steps).map((st) => ({ kind: kindOf(st?.kind), rect: rect(st?.rect), label: str(st?.label, 80) || undefined })).filter((st) => st.rect && st.kind);
-    if (opts.local) out.notes = str(s.notes, LIMITS.notes);
+    if (opts.local || opts.cloud) out.notes = str(s.notes, LIMITS.notes);
     if (out.type === 'image') {
       if (!assets[s.asset]) throw bad(`Slide ${n + 1} is missing its image.`);
       out.asset = s.asset;

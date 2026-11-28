@@ -55,7 +55,7 @@ export async function uiSuite({ browser, newPage, shot, ok, sleep, ready, dev, U
   /* ---------------- top bar ---------------- */
   console.log('  top bar');
   ok(!(await page.$('#btn-import, #btn-statement, #btn-decks, #btn-presenter, #sb-prev, #sb-next, #sb-up, #sb-down, #sb-dup, #sb-del')), 'no standalone Import PDF, Add statement, Decks, Presenter view, Previous/Next, Move or slide-bar buttons are left');
-  ok(await page.$eval('.actions', (a) => [...a.children].map((c) => c.id || c.className).join()) === 'theme-toggle,btn-publish,split', 'right side of the bar: theme toggle, Publish, Present split button');
+  ok(await page.$eval('.actions', (a) => [...a.children].map((c) => c.id || c.className).join()) === 'theme-toggle,btn-share,split,acct', 'right side of the bar: theme toggle, Share, Present split button, account (Sign in or avatar)');
   ok(/UI test deck/.test(await page.$eval('#title-btn', (b) => b.textContent)) && (await page.$eval('#title', (i) => i.hidden)), 'left side: the deck title is a button (the name input is hidden until Rename)');
   await page.click('#title-btn'); await page.waitForSelector('.menu');
   ok((await labels(page)).join('|') === 'Rename|Your decks…|New deck|Import PDF as a new deck…', 'the title opens a menu: Rename, Your decks…, New deck, Import PDF as a new deck');
@@ -74,11 +74,7 @@ export async function uiSuite({ browser, newPage, shot, ok, sleep, ready, dev, U
   ok((await labels(page)).length === 1 && /^Presenter view/.test((await labels(page))[0]), 'the Present caret opens a menu with Presenter view');
   await SHOT(page, 'present-menu-1440', 'light'); await SHOT(page, 'present-menu-1440', 'dark');
   await key(page, 'Escape');
-  ok(await page.$eval('#btn-publish', (b) => b.textContent === 'Publish'), 'Publish says Publish while the deck is not published');
-  await page.evaluate(() => { window.__editor.deck.published = { id: 'AAAAAAAAAAAAAAAA', url: 'http://localhost/d/AAAAAAAAAAAAAAAA', at: 1, assets: {} }; window.__editor.select(0); });
-  await page.evaluate(() => window.__editor.flush()); await page.reload({ waitUntil: 'networkidle2' }); await ready(page);
-  ok(await page.$eval('#btn-publish', (b) => b.textContent === 'Share'), 'Publish becomes Share once the deck is published');
-  await page.evaluate(async () => { delete window.__editor.deck.published; await window.__editor.flush(); }); await page.reload({ waitUntil: 'networkidle2' }); await ready(page);
+  ok(await page.$eval('#btn-share', (b) => b.textContent === 'Share') && await page.$eval('#btn-signin', (b) => b.textContent === 'Sign in'), 'Share and Sign in are in the bar (there is no Publish step)');
 
   /* ---------------- leaving Presenter view: the audience window must never get stuck ---------------- */
   console.log('  presenter view lifecycle');
@@ -255,9 +251,9 @@ export async function uiSuite({ browser, newPage, shot, ok, sleep, ready, dev, U
   await key(page, 'End'); ok(await page.evaluate(() => document.activeElement.dataset.effect) === 'draw', 'End goes to the last tile');
   await key(page, 'Home'); ok(await page.evaluate(() => document.activeElement.dataset.effect) === 'none', 'Home goes to the first tile');
   await page.hover('.fxt[data-effect=push]'); await sleep(500);
-  ok(await page.$eval('.fxt[data-effect=push] .tph', (h) => h.querySelectorAll('.dk-xl').length === 2), 'hovering a tile plays a tiny preview with the real effect on two small slides');
+  ok(await page.$eval('.fxt[data-effect=push] .tph:not(.frozen)', (h) => h.querySelectorAll('.dk-xl').length === 2), 'hovering a tile plays a tiny preview with the real effect on two small slides');
   await page.hover('#panel h2'); await sleep(200);
-  ok(!(await page.$('.tph')), 'and it stops when the pointer leaves');
+  ok(!(await page.$('.tph:not(.frozen)')), 'and it stops when the pointer leaves');
   await page.focus('.fxt[data-effect=wipe]'); await sleep(450);
   ok(await page.$('.fxt[data-effect=wipe] .tph') !== null, 'focusing a tile plays the preview too (keyboard)');
   await key(page, 'Enter'); await sleep(200);
@@ -497,7 +493,7 @@ export async function phoneSuite({ browser, newPage, shot, ok, sleep, ready, URL
   ok(await page.evaluate(() => matchMedia('(hover: none)').matches || matchMedia('(pointer: coarse)').matches), 'the emulated phone has no hover');
   ok(await hscroll() <= 0, `no horizontal scroll at 390 px (${await hscroll()})`);
   const barOk = await page.evaluate(() => [...document.querySelectorAll('.top .actions > *, .top .brand, #title-btn')].every((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth + 0.5; }));
-  ok(barOk, 'the phone top bar (logo, deck title, theme, Publish, Present) fits the screen');
+  ok(barOk, 'the phone top bar (logo, deck title, theme, Share, Present, Sign in) fits the screen');
   await SHOT('phone-topbar', 'light'); await SHOT('phone-topbar', 'dark');
   ok(await page.$eval('#strip .sl:nth-child(2) .sl-more', (b) => getComputedStyle(b).display !== 'none') && await page.$eval('#strip .sl:nth-child(2) .sl-acts', (b) => getComputedStyle(b).display === 'none'), 'on a phone each thumbnail shows a small ⋯ button instead of hover actions');
   ok(await page.$eval('#strip .sl:nth-child(2) .sl-more', (b) => { const r = b.getBoundingClientRect(); return r.width >= 32 && r.height >= 32; }), 'the ⋯ button is a comfortable touch target (32 px or more)');

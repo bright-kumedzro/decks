@@ -46,7 +46,7 @@ export function effectPicker({ effect, direction, disabled = false, onChange }) 
   async function play(name) {
     const t = tiles.get(name); if (!t || playing?.name === name) return;
     stop();
-    const tp = t.querySelector('.tp'), token = {}; playing = { name, token, tp };
+    const tp = t.querySelector('.tp'), token = {}; playing = { name, token, tp }; tp.classList.add('playing');
     if (reducedMotion()) { tp.classList.add('rm'); return; }
     const d = name === cur ? dir : DIRECTIONS[name]?.[0];
     const m = name !== 'none' && name !== 'fade' ? await loadFx2() : null;
@@ -70,12 +70,24 @@ export function effectPicker({ effect, direction, disabled = false, onChange }) 
   function stop() {
     if (!playing) return;
     const p = playing; playing = null;
-    cancelAnimationFrame(p.raf); clearTimeout(p.timer); p.drv?.destroy?.(); p.host?.remove(); p.tp.classList.remove('go', 'rm');
+    cancelAnimationFrame(p.raf); clearTimeout(p.timer); p.drv?.destroy?.(); p.host?.remove(); p.tp.classList.remove('go', 'rm', 'playing');
+  }
+  /* Before any hover, every tile already shows its own effect caught half way (the real effect code, held still), so the tiles differ at a glance. */
+  const frozen = [];
+  async function freeze() {
+    const m = await loadFx2(); if (!m) return;
+    for (const [name, b] of tiles) {
+      if (name === 'none' || name === 'fade' || !m.EFFECTS.includes(name)) continue;
+      const tp = b.querySelector('.tp'); if (tp.querySelector('.frozen')) continue;
+      const host = el('div', { class: 'tph frozen' }); tp.appendChild(host);
+      try { const drv = m.create(host, { effect: name, direction: DIRECTIONS[name]?.[0], from: mini('a'), to: mini('b') }); drv.progress(0.5); frozen.push(drv); tp.classList.add('has-frozen'); } catch { host.remove(); }
+    }
   }
 
   /* ----- pieces ----- */
+  let kn = 0;
   const tileBody = (name, pack) => {
-    const tp = el('span', { class: 'tp' + (pack ? ' gen gen-' + pack : name === 'fade' ? ' gen gen-fade' : name === 'none' ? ' gen gen-cut' : ''), style: HUE[name] != null ? `--h:${HUE[name]}` : null, 'aria-hidden': 'true' }, el('i', { class: 'a' }), el('i', { class: 'b' }));
+    const tp = el('span', { class: 'tp' + (pack ? ' gen gen-' + pack : name === 'fade' ? ' gen gen-fade' : name === 'none' ? ' gen gen-cut' : ''), style: (HUE[name] != null ? `--h:${HUE[name]};` : '') + `--k:${kn++ % 9}`, 'aria-hidden': 'true' }, el('i', { class: 'a' }), el('i', { class: 'b' }));
     if (!pack && name !== 'fade' && name !== 'none') { tp.replaceChildren(); const c = mini('a'); c.className = 'still'; tp.appendChild(c); }
     return [tp, el('span', { class: 'tl', text: effectName(name) })];
   };
@@ -92,7 +104,7 @@ export function effectPicker({ effect, direction, disabled = false, onChange }) 
   const summary = el('div', { class: 'fxs' });
   const dirBox = el('div', { class: 'fxdir', role: 'group', 'aria-label': 'Direction' });
   const body = el('div', { class: 'fxp-body', id: 'fxp-body', hidden: true });
-  const toggle = el('button', { type: 'button', class: 'btn sm', 'aria-expanded': 'false', 'aria-controls': 'fxp-body', disabled: disabled || null, onclick: () => { const open = body.hidden; body.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? 'Done' : 'Change effect'; if (open) { search.focus(); } } , text: 'Change effect' });
+  const toggle = el('button', { type: 'button', class: 'btn sm', 'aria-expanded': 'false', 'aria-controls': 'fxp-body', disabled: disabled || null, onclick: () => { const open = body.hidden; body.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? 'Done' : 'Change effect'; if (open) { search.focus(); freeze(); } } , text: 'Change effect' });
   const search = el('input', { type: 'search', class: 'fxq', placeholder: 'Search effects', 'aria-label': 'Search effects', autocomplete: 'off', oninput: () => filter(search.value) });
   const groupsEl = el('div', { class: 'fxg-wrap', role: 'radiogroup', 'aria-label': 'Transition effect' });
   const none = el('p', { class: 'muted small', text: 'No effect matches.', hidden: true });
@@ -139,5 +151,5 @@ export function effectPicker({ effect, direction, disabled = false, onChange }) 
 
   paint();
   const root = el('div', { class: 'fxp' }, el('div', { class: 'fxrow' }, summary, toggle), dirBox, body);
-  return { root, setDisabled() {}, destroy: stop };
+  return { root, setDisabled() {}, destroy() { stop(); frozen.forEach((d) => d.destroy?.()); } };
 }

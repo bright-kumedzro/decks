@@ -13,6 +13,7 @@ export async function themeSuite({ browser, newPage, shot, ok, sleep, ready, dev
   const variantOk = (srcs, theme) => srcs.length > 0 && srcs.every((s) => (theme === 'light') === s.includes('/light/'));
 
   // a sign-in link to look at (opening the page does not use it up)
+  await dev.sql`DELETE FROM rate_limits`;
   const n = dev.mails.length;
   await fetch(`${URL0}/api/auth/request`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: URL0 }, body: JSON.stringify({ email: 'bright@example.com' }) });
   for (let t0 = Date.now(); dev.mails.length <= n && Date.now() - t0 < 5000;) await sleep(50);
@@ -41,10 +42,10 @@ export async function themeSuite({ browser, newPage, shot, ok, sleep, ready, dev
     await ed.click('#title-btn'); await ed.waitForSelector('.menu [role=menuitem]'); await ed.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => /Your decks/.test(b.textContent)).click()); await sleep(900);
     await shot(ed, `T-dialog-decks-${tag}`);
     await ed.evaluate(() => document.getElementById('dk-close').click());
-    await ed.evaluate(() => document.getElementById('btn-publish').click()); await sleep(1200);
-    ok(!/null/.test(await ed.$eval('#pub-body', (e) => e.textContent)), `[${tag}] publish dialog shows no stray "null" text`);
-    await shot(ed, `T-dialog-publish-${tag}`);
-    await ed.evaluate(() => document.getElementById('dlg-publish').close()); await sleep(200);
+    await ed.evaluate(() => document.getElementById('btn-share').click()); await sleep(900);
+    ok(await ed.$eval('#dlg-signin', (d) => d.open && !/null/.test(d.textContent)), `[${tag}] Share while signed out opens the sign-in dialog`);
+    await shot(ed, `T-dialog-signin-${tag}`);
+    await ed.evaluate(() => document.getElementById('dlg-signin').close()); await sleep(200);
     await (await ed.$('#file')).uploadFile(notPdf); await sleep(900);
     const noteIllo = await visibleIllo(ed, '#dlg-note');
     ok(variantOk(noteIllo, theme), `[${tag}] error dialog shows the ${theme} illustration (${noteIllo})`);
