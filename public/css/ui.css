@@ -472,7 +472,8 @@ body[data-mode='home'] .top .actions { margin-left: auto; }
 .sh-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .chk { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; cursor: pointer; }
 .chk input { width: 18px; height: 18px; accent-color: var(--accent); }
-.people { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+/* the Share dialog's member list: one full-width row per person. Scoped by id so the top bar's avatar row (.people, flex) can't restyle it */
+#sh-people { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 260px; overflow: auto; }
 .person { display: flex; align-items: center; gap: 12px; padding: 6px 4px; border-radius: 12px; }
 .person .pe { flex: 1; min-width: 0; display: grid; }
 .person .pe b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
