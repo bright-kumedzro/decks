@@ -59,7 +59,7 @@ export async function cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev
   ok(await waitFor(() => A.evaluate(() => /^\/e\/[A-Za-z0-9_-]{16}$/.test(location.pathname)), 15000), 'signed in: the deck that was on this device opens from the account (/e/<id>)');
   await ready(A);
   const cloudId = await A.evaluate(() => window.__editor.cloud.id);
-  ok(await waitFor(() => A.$eval('#saved', (s) => s.dataset.state === 'saved' && s.textContent === 'Saved')), 'the save status says "Saved"');
+  ok(await waitFor(() => A.$eval('#saved', (s) => s.dataset.state === 'saved' && /^(Saved|Live)$/.test(s.textContent))), 'the save status says "Saved" (or "Live" once the stream to other editors is up)');
   ok(await A.evaluate(() => window.__editor.deck.title) === localTitle && await A.evaluate(() => window.__editor.deck.slides.length) === nSlides, `it is the same deck (${nSlides} slides, "${localTitle}")`);
   ok(await A.$eval('#btn-acct', (b) => b.title === 'bright@example.com') && !(await A.$('#btn-signin')), 'the top bar shows the account avatar, not Sign in');
   const localLeft = await A.evaluate(async () => { const { store } = await import('/js/editor/store.js'); return (await store.listDecks()).length; });

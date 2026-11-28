@@ -10,7 +10,8 @@ import { APP_URL, json, readBody, sameOrigin, clientIp, goodSecret } from '../..
 import { sendMail, mailConfigured } from '../../lib/mail.js';
 import { signInEmail } from '../../lib/emails.js';
 import { privateConfigured } from '../../lib/blob.js';
-import { dbConfigured } from '../../lib/db.js';
+import { dbConfigured, db } from '../../lib/db.js';
+import { tell } from '../../lib/pubsub.js';
 import { limit, peek } from '../../lib/limits.js';
 import { migrateLegacy } from '../../lib/legacy.js';
 const DAY = 86400_000;
@@ -130,6 +131,13 @@ async function logout(req, res) {
   res.setHeader('Set-Cookie', clearCookie());
   res.setHeader('Clear-Site-Data', '"cache", "storage"');   // nothing of the account stays readable in this browser (HTTP cache, IndexedDB, localStorage)
   const u = await currentUser(req);
-  if (u) await revokeSession(u, readBody(req, 100)?.everywhere === true);
+  if (u) {
+    await revokeSession(u, readBody(req, 100)?.everywhere === true);
+    // live streams of this account notice at once, not at their next periodic check: tell every deck it has a stream on to re-check access
+    try {
+      const q = await db();
+      for (const r of await q`SELECT DISTINCT deck_id FROM stream_conns WHERE user_id = ${u.id}::uuid AND expires_at > now() LIMIT 20`) await tell(r.deck_id, { t: 'a' });
+    } catch (e) { console.error('logout notify error', e?.message); }
+  }
   return json(res, 200, { ok: true });
 }

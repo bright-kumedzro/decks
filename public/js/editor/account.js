@@ -2,6 +2,8 @@
    Sign-in is an emailed 6-digit code (typed into the dialog, in the tab you are in) or an emailed link (opened anywhere: this tab
    hears about it through BroadcastChannel, a storage event, or a short poll, then carries on by itself). No password. */
 import { authSync } from '../authsync.js';
+import { avatarColor, initialOf } from '../doc/people.js';
+export { avatarColor, initialOf };
 
 export const $ = (id) => document.getElementById(id);
 export const el = (tag, props = {}, ...kids) => {
@@ -40,9 +42,6 @@ export async function refreshAccount() {
   return account;
 }
 export const maskEmail = (e) => { const [l, d] = String(e).split('@'); return `${[...l][0] || ''}•••@${d}`; };
-export const initialOf = (e) => ([...String(e || '?')][0] || '?').toUpperCase();
-const AV = ['#0070c9', '#7c3aed', '#c2410c', '#047857', '#be123c', '#a16207'];
-export const avatarColor = (s) => AV[[...String(s)].reduce((a, c) => (a + c.codePointAt(0)) % 997, 0) % AV.length];
 export const avatar = (email, size = 28) => el('span', { class: 'av', style: `width:${size}px;height:${size}px;background:${avatarColor(email)};font-size:${Math.round(size * 0.46)}px`, 'aria-hidden': 'true', text: initialOf(email) });
 
 /* ---------------- the sign-in dialog ---------------- */

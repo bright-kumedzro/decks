@@ -2,15 +2,15 @@
 
 Upload the slides you already have (a PDF from PowerPoint, Keynote, Google Slides or Canva) and present them like a product-launch film: cinematic transitions (Reveal), zoom and spotlight focus steps, line-by-line statement slides, a presenter view, and Google-style sharing.
 
-**Try first, sign in to save.** Anyone can import and edit on their own device with no account. Signing in (an emailed 6-digit code or link, no password) moves those decks into the account: private by default, on every device you sign in on, shared by email as *Can view* or *Can edit*, or by *Anyone with the link can view*. Decks are stored as Yjs documents (so Phase B, live co-editing, only adds a transport and presence). See `SECURITY.md` for the access model.
+**Try first, sign in to save.** Anyone can import and edit on their own device with no account. Signing in (an emailed 6-digit code or link, no password) moves those decks into the account: private by default, on every device you sign in on, shared by email as *Can view* or *Can edit*, or by *Anyone with the link can view*. Decks are stored as Yjs documents (so live co-editing is a transport and presence on top of them). See `SECURITY.md` for the access model.
 
-Plain static HTML/CSS/ES modules plus six Vercel functions (deck API, viewer, image route, sign-in, daily cleanup) on Neon Postgres and Vercel Blob. The only build step is `npm run build:yjs`, which bundles Yjs into `public/vendor/yjs/doc.js` (committed).
+Plain static HTML/CSS/ES modules plus seven Vercel functions (deck API, viewer, image route, sign-in, the live-editing socket, daily cleanup) on Neon Postgres and Vercel Blob. The only build step is `npm run build:yjs`, which bundles Yjs into `public/vendor/yjs/doc.js` (committed).
 
 ```
 npm install
 npm run make:pdfs     # test PDFs in out/ (needs Chrome + ../holeshot puppeteer-core)
 npm run dev           # http://localhost:3100, mimics Vercel routing; PGlite (Postgres), in-memory Blob stores and a logged mailer
-npm test              # unit + API + authorisation matrix tests on PGlite (no browser)
+npm test              # unit + API + authorisation matrix + live co-editing (WebSocket) tests on PGlite (no browser)
 npm run e2e           # Chrome end-to-end, screenshots in out/shots (no network needed: PDF.js and Reveal are self-hosted)
 npm run build:yjs         # bundle Yjs + y-indexeddb + the deck mapping into public/vendor/yjs/doc.js (commit the result)
 npm run vendor        # re-copy pdfjs-dist and @brightkumedzro/reveal from node_modules into public/vendor (commit the result)
@@ -38,7 +38,8 @@ Rewrites in `vercel.json`: `/api/decks/:path*` to `/api/decks?__path=`, `/d/:id`
 
 | Name | Needed for |
 | --- | --- |
-| `DATABASE_URL` | Neon Postgres (pooled): accounts, decks, the update log, rate limits. Tables are created on first use. `DATABASE_URL_UNPOOLED` is reserved for Phase B (LISTEN/NOTIFY) and unused. |
+| `DATABASE_URL` | Neon Postgres (pooled): accounts, decks, the update log, rate limits. Tables are created on first use. |
+| `DATABASE_URL_UNPOOLED` | The direct (not pooled) Neon connection, used **only** by the live-editing listener (`LISTEN`/`NOTIFY` cannot run through the pooler). Optional: without it `/api/ws` answers 503 and the editor keeps polling. |
 | `PRIVATE_BLOB_STORE_ID` | The private Vercel Blob store for deck images (OIDC auth, no secret to copy; `@vercel/blob` resolves the token). |
 | `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | The old public store: only to keep decks published before accounts working until their owner signs in (then they move). |
 | `SESSION_SECRET` | **32+ random characters**; signs sign-in links, keys the code HMAC and the rate-limit keys. |
@@ -70,9 +71,19 @@ Private Blob store, `decks/<deckId>/a/<sha256[:32]>.<ext>`, uploaded once per ha
 
 Rate limits live in Postgres and are shared by every instance (see `SECURITY.md`). Image reads are limited per deck and address there too, but each costs a write: still add a Vercel WAF rate-limit rule on `/d/*`, `/api/a/*` and `/api/*` at launch.
 
-### Sync
+### Sync and live co-editing
 
-Phase A transport is HTTP: the editor keeps the deck as a Yjs document in this browser (y-indexeddb), pushes new local updates debounced about 300 ms (`POST /api/decks/:id/updates`) and polls for others' while the tab is visible (`GET ...?since=N`): every 2 s after a change, backing off to every 15 s while nothing happens, not at all while the tab is hidden. The server validates every update (see `SECURITY.md`). Offline edits stay in the browser and sync when the connection returns. Phase B swaps the poll for a WebSocket (Postgres LISTEN/NOTIFY on `DATABASE_URL_UNPOOLED`) and adds presence; the storage does not change.
+The editor keeps the deck as a Yjs document in this browser (y-indexeddb) and pushes new local updates debounced about 300 ms (`POST /api/decks/:id/updates`: validated against the merged document, then compare-and-appended, see `SECURITY.md`). Offline edits stay in the browser and sync when the connection returns.
+
+**Live (owners and editors).** The editor also opens a WebSocket (`api/ws.js`, a Vercel Function that serves WebSockets on Fluid compute, using `ws`). It carries *committed* updates from other editors to this tab (an edit shows up in a fraction of a second) and presence: avatars in the top bar, an outline and tiny avatar on the slides people are on, live cursors, and a ring plus name chip on the field someone is typing in. Text is merged per character (every field is a Y.Text); the caret stays with its letters when someone types before it. The indicator says **Live**, **Reconnecting…** or **Offline — changes will sync**. Viewers and link visitors get no stream: they see changes on their next load.
+
+How it fits together:
+
+- *Between instances:* Postgres `LISTEN`/`NOTIFY` (`lib/pubsub.js`), one channel per deck, one listener connection per instance on `DATABASE_URL_UNPOOLED` (opened with the first stream, closed after the last, so Neon's free compute can sleep). After `commitUpdate()` the route NOTIFYs `{ t: 'u', n }`; each instance reads the new rows from `deck_updates` and pushes them. Presence rides the same channel as ids and positions only (no names or addresses: the receiving instance composes them), and only while another instance is listening, at most about 3 messages a second per deck. Nothing of the document, no notes, no names a client typed.
+- *Resume:* every frame is a position `n` in the deck's log. A reconnect says `since=n` and gets exactly the rest (a merged catch-up if compaction folded rows away). The function's time limit (300 s) is handled by a planned close (4001) and an immediate resume.
+- *Idle tabs:* a tab with no key, pointer or edit for about 12 minutes lets go of its socket (polling continues) and reconnects on the next input, so an open but untouched editor does not keep a server instance and a database listener awake. Signing out closes your streams at once.
+- *Fallback:* where the socket cannot open (a blocking proxy, no `DATABASE_URL_UNPOOLED`, a platform without WebSockets) nothing changes: the editor polls (`GET .../updates?since=N`: every 2 s after a change, backing off to every 15 s, not while the tab is hidden). While the stream is up the poll slows to a 45 s safety net.
+- *Local development and tests:* `npm run dev` runs the socket in the dev server with an in-memory pub/sub (PGlite cannot LISTEN across callers); `scripts/test-live.mjs` also drives the real `LISTEN`/`NOTIFY` code with a PGlite-backed client. The Neon WebSocket client itself needs a real direct Neon URL to exercise.
 
 ## Deck format
 

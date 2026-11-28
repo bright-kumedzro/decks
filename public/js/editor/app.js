@@ -17,6 +17,8 @@ import { illo } from './illo.js';
 import { openMenu, closeMenu } from './menu.js';
 import { KIND_INFO, KIND_ORDER, NEW_KINDS, kindLabel } from './kinds.js';
 import { effectPicker, effectName } from './fxpicker.js';
+import { createPeople } from './people.js';
+import { captureCaret, resolveCaret, mergeLines } from './bind.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -60,6 +62,13 @@ function paintNudge() {
   $('nudge').hidden = !local;
 }
 const CLOUD_TEXT = { saved: 'Saved', saving: 'Saving…', offline: 'Offline — changes will sync', error: 'Could not sync', gone: '' };
+/* The save indicator also says how this tab is connected: "Live" while the stream to other editors is up, "Reconnecting…" when it
+   dropped, plain "Saved" where there is no stream (the poll still keeps it in sync). Offline and errors always win. */
+let cstate = 'saved', conn = 'off';
+function paintCloud() {
+  const t = cstate === 'saved' ? (conn === 'live' ? 'Live' : conn === 'reconnecting' ? 'Reconnecting…' : 'Saved') : (CLOUD_TEXT[cstate] ?? '');
+  setSaved(t, cstate); $('saved').dataset.conn = conn;
+}
 const isBlank = () => !deck.slides.length && (!deck.title || deck.title === 'Untitled deck');
 /* An account deck goes into the document at once (so it never differs from what a remote change merges with); the sync module batches the sending. */
 function touch() {
@@ -148,6 +157,7 @@ function thumbFor(sl) {
 
 /* ---- the filmstrip: thumbnails with their own actions, "+" tiles to add, drag or Alt+arrows to reorder ---- */
 let dragFrom = -1, dropAt = -1, scrollRaf = 0, pointer = { x: 0, y: 0 };
+const arriving = new Set(), arrivingSteps = new Set();   // slides / steps another person just added or moved: they fade in gently
 
 function slideLabel(sl, i) { return `Slide ${i + 1}${sl.title ? ': ' + sl.title : sl.type === 'statement' ? ': ' + (sl.lines?.[0] || 'statement').replace(/\*/g, '') : ''}`; }
 
@@ -161,7 +171,7 @@ function renderStrip() {
     const btn = el('button', { class: 'sl-btn', type: 'button', 'aria-label': slideLabel(sl, i), onclick: () => { if (!touchDragged) select(i); } },
       el('span', { class: 'sl-thumb' }, thumbFor(sl)),
       el('span', { class: 'sl-meta' }, el('span', { class: 'sl-n', text: i + 1 }), el('span', { class: 'sl-t', text: sl.title || (sl.type === 'statement' ? (sl.lines?.[0] || '').replace(/\*/g, '') : '') }), ...badges));
-    const li = el('li', { class: 'sl', draggable: !touchUi(), 'aria-current': i === sel ? 'true' : null }, btn,
+    const li = el('li', { class: 'sl' + (arriving.has(sl.id) ? ' arrive' : ''), 'data-sid': sl.id, draggable: !touchUi(), 'aria-current': i === sel ? 'true' : null }, btn,
       el('span', { class: 'sl-grip', 'aria-hidden': 'true', title: 'Drag to reorder' }),
       el('span', { class: 'sl-acts' },
         iconBtn('dup', `Duplicate slide ${i + 1}`, () => dup(i)),
@@ -183,6 +193,7 @@ function renderStrip() {
   add.addEventListener('drop', (e) => { if (dragFrom < 0) return; e.preventDefault(); dropNow(); });
   list.appendChild(add);
   list.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  people.afterStrip();
 }
 function iconBtn(kind, label, run, extra = '') {
   const b = el('button', { class: 'ib ' + extra, type: 'button', 'aria-label': label, title: label.replace(/ slide \d+$/, ''), onclick: (e) => { e.stopPropagation(); run(); } });
@@ -258,6 +269,7 @@ ro.observe($('stage'));
 
 function renderStage() {
   const sl = cur(), content = $('content'), ov = $('ov');
+  $('stage').dataset.sid = sl?.id || '';
   stopPreview();
   content.replaceChildren(); ov.replaceChildren();
   if (!sl) return;
@@ -275,6 +287,7 @@ function renderStage() {
   $('draw-hint').textContent = sl.type === 'image'
     ? (drawing ? 'Drag on the slide to add a focus step. Pick how it looks in the panel on the right.' : 'Drawing is off. Press "Add step" in the panel, or turn drawing on, then drag on the slide.')
     : (drawing ? 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it. Drag on the slide to add a focus step after the lines.' : 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it.');
+  syncPresence(); people.afterStage();
 }
 
 function renderOverlay() {
@@ -284,7 +297,7 @@ function renderOverlay() {
   (sl.steps || []).forEach((st, k) => {
     if (!STEP_KINDS.includes(st.kind)) return;   // a step from a newer version: kept in the deck, not shown here
     const b = el('button', {
-      type: 'button', class: `stepbox k-${st.kind} ${st.kind === 'spotlight' ? 'spot' : ''} ${k === selStep ? 'sel' : ''}`, style: pos(st.rect),
+      type: 'button', class: `stepbox k-${st.kind} ${st.kind === 'spotlight' ? 'spot' : ''} ${k === selStep ? 'sel' : ''} ${arrivingSteps.has(k) ? 'arrive' : ''}`, style: pos(st.rect),
       'aria-label': `Focus step ${k + 1}, ${kindLabel(st.kind)}. Arrow keys move it, shift and arrows resize, Delete removes.`,
       onclick: (e) => { e.stopPropagation(); selectStep(k, false); },
       onkeydown: (e) => stepKey(e, k),
@@ -356,9 +369,9 @@ function renderPanel() {
   const sl = cur(); if (!sl) { p.appendChild(el('p', { class: 'muted', text: 'Import a PDF or add a statement slide to start.' })); return; }
 
   if (sl.type === 'image') {
-    p.appendChild(sec('Slide', field('Title (used as alt text)', el('input', { type: 'text', value: sl.title || '', maxLength: 140, oninput: (e) => { sl.title = e.target.value; touch(); updateStripLabel(); } }))));
+    p.appendChild(sec('Slide', field('Title (used as alt text)', el('input', { type: 'text', 'data-fid': 'title', value: sl.title || '', maxLength: 140, oninput: (e) => { sl.title = e.target.value; touch(); updateStripLabel(); } }))));
   } else {
-    const ta = el('textarea', { value: (sl.lines || []).join('\n'), rows: 5, 'aria-describedby': 'st-help', oninput: (e) => { sl.lines = e.target.value.split('\n').map((l) => l.trim()).filter(Boolean); touch(); refreshStatement(); } });
+    const ta = el('textarea', { 'data-fid': 'lines', value: (sl.lines || []).join('\n'), rows: 5, 'aria-describedby': 'st-help', oninput: (e) => { sl.lines = e.target.value.split('\n').map((l) => l.trim()).filter(Boolean); touch(); refreshStatement(); } });
     const th = themeOf(deck, sl);
     p.appendChild(sec('Statement',
       field('Lines (one per advance)', ta), el('p', { id: 'st-help', class: 'muted small', text: 'Wrap a word in *stars* to colour it with the accent.' }),
@@ -397,8 +410,9 @@ function renderPanel() {
     renderSteps();
   }
 
-  const notes = el('textarea', { value: sl.notes || '', rows: 6, maxLength: LIMITS.notes, placeholder: 'Only you see these, in the presenter view.', oninput: (e) => { sl.notes = e.target.value; touch(); } });
+  const notes = el('textarea', { 'data-fid': 'notes', value: sl.notes || '', rows: 6, maxLength: LIMITS.notes, placeholder: 'Only you see these, in the presenter view.', oninput: (e) => { sl.notes = e.target.value; touch(); } });
   p.appendChild(sec('Speaker notes', notes, el('p', { class: 'muted small', text: cloud ? 'Only people who can edit this deck see notes. Viewers never do.' : 'Notes stay on this device.' })));
+  people.afterPanel();
 }
 
 function renderSteps() {
@@ -424,11 +438,12 @@ function renderSteps() {
         el('button', { class: 'iconbtn', type: 'button', 'aria-label': `Move step ${k + 1} later`, disabled: k === sl.steps.length - 1, text: '↓', onclick: () => moveStep(k, k + 1) }),
         el('button', { class: 'iconbtn', type: 'button', 'aria-label': `Delete step ${k + 1}`, text: '✕', onclick: () => delStep(k) })),
       picker,
-      known ? el('input', { type: 'text', value: st.label || '', placeholder: 'Caption (optional)', maxLength: 80, 'aria-label': `Caption for step ${k + 1}`, onfocus: () => selectStep(k, false), oninput: (e) => { st.label = e.target.value; touch(); } }) : null);
+      known ? el('input', { type: 'text', 'data-fid': 'step' + k, value: st.label || '', placeholder: 'Caption (optional)', maxLength: 80, 'aria-label': `Caption for step ${k + 1}`, onfocus: () => selectStep(k, false), oninput: (e) => { st.label = e.target.value; touch(); } }) : null);
     li.addEventListener('click', () => { if (selStep !== k) selectStep(k, false); });
     list.appendChild(li);
   });
   if (!sl.steps.length) list.appendChild(el('li', { class: 'muted small', text: 'No focus steps yet.' }));
+  people.afterPanel();
 }
 
 function updateStripLabel() { renderStrip(); }
@@ -464,8 +479,18 @@ function dup(i, at = i + 1) {
   const c = JSON.parse(JSON.stringify(deck.slides[i])); c.id = rid(); deck.slides.splice(at, 0, c); sel = at; touch(); renderAll();
 }
 function del(i) {
+  const sy = cloud?.sync;
+  sy?.undo.stopCapturing();   // the delete is one step on this person's own undo stack
   const [gone] = deck.slides.splice(i, 1); sel = clamp(i, 0, deck.slides.length - 1); selStep = -1; touch(); renderAll();
-  toast('Slide deleted', { label: 'Undo', run: () => { deck.slides.splice(i, 0, gone); sel = i; touch(); renderAll(); } });
+  sy?.undo.stopCapturing();
+  const depth = sy ? sy.undo.undoStack.length : -1;
+  toast('Slide deleted', { label: 'Undo', run: async () => {
+    // an account deck: undo through the document, which brings the slide back with whatever others typed in it meanwhile, and only
+    // ever reverts this person's own last change; if they did something else since, put the slide back as a new edit instead
+    if (sy && cloud?.sync === sy && sy.undo.undoStack.length === depth) { sy.undo.undo(); await applyRemote(); const k = deck.slides.findIndex((s) => s.id === gone.id); if (k >= 0) select(k); return; }
+    if (deck.slides.some((s) => s.id === gone.id)) return;
+    deck.slides.splice(Math.min(i, deck.slides.length), 0, gone); sel = deck.slides.indexOf(gone); touch(); renderAll();
+  } });
 }
 
 $('drop-statement').onclick = () => addStatement(0);
@@ -565,6 +590,7 @@ async function previewTransition() {
 let live = null;
 async function present(withPresenter) {
   if (live || !playable(deck).length) return;
+  cloud?.sync.live()?.set({ x: null, y: null });   // no cursor while presenting
   if (cloud) { try { await store.putDeck({ ...JSON.parse(JSON.stringify(deck)), cloud: true }); } catch {} }   // the presenter window reads from IndexedDB
   const root = el('div', { class: 'present-root', tabindex: '-1', style: 'position:fixed;inset:0;z-index:400;background:#000' });
   document.body.appendChild(root);
@@ -711,10 +737,12 @@ function setMode(m) {
   if (m === 'home') { document.title = 'Your decks · Decks'; $('saved').textContent = ''; $('saved').dataset.state = ''; }
 }
 async function leaveEditor() {
-  if (!cloud) { if (deck && !isBlank()) await flush(); return; }
+  const c = cloud;
+  if (!c) { if (deck && !isBlank()) await flush(); return; }
   clearTimeout(saveT); saveT = 0;
   try { await flushCloud(); } catch {}
-  cloud.sync.destroy(); cloud = null; deck = null;
+  c.sync.destroy();
+  if (cloud === c) { cloud = null; deck = null; conn = 'off'; people.set([]); }
 }
 function go(path, replace = false) { history[replace ? 'replaceState' : 'pushState'](null, '', path); return route(); }
 addEventListener('popstate', () => route());
@@ -765,15 +793,23 @@ async function enterEditor(id) {
   if (meta.role === 'view') { location.replace(`/d/${id}`); return; }
   try { localStorage.setItem('decks:meta:' + id, JSON.stringify({ id, role: meta.role, title: meta.title })); } catch {}
   rememberCloud(id);
+  cstate = 'saving'; conn = 'off'; people.set([]);
   const c = cloud = { id, role: meta.role, meta, sync: null };
   const sy = c.sync = openDeckSync(id, {
     uploadAssets: (force) => uploadMissing(id, sy.toJson().assets, force),
-    onRemote: () => applyRemote(),
+    onBeforeRemote: () => { caret = takeCaret(); },
+    onRemote: (by) => applyRemote({ remote: true, by }),
+    onPeers: (list) => { if (cloud === c) people.set(list); },
+    onConn: (s) => { if (cloud !== c) return; conn = s; paintCloud(); if (s === 'live') syncPresence(); },
     onStatus: (s, detail) => {
       if (cloud !== c) return;
-      setSaved(CLOUD_TEXT[s] ?? '', s);
+      cstate = s; paintCloud();
       if (s === 'error') toast(`Could not sync: ${detail}`);
-      if (s === 'gone') { if (detail !== 401) forgetDeck(id); toast('You no longer have access to this deck.'); go('/', true); }
+      if (s === 'gone') {
+        if (detail !== 401) forgetDeck(id);
+        toast(detail === 401 ? 'You no longer have access to this deck.' : 'You no longer have edit access to this deck.');
+        if (detail === 'view') setTimeout(() => { if (cloud === c) location.replace(`/d/${id}`); }, 1800); else go('/', true);
+      }
     },
   });
   await sy.ready;
@@ -783,38 +819,140 @@ async function enterEditor(id) {
   await hydrateAssets(id, json.assets);
   if (cloud !== c) return;
   if (!(await openDeck({ ...json, id, updatedAt: Date.now() }))) { return go('/', true); }
-  setSaved(CLOUD_TEXT[sy.state()] || 'Saved', sy.state());
+  cstate = sy.state() || 'saved'; conn = sy.conn(); paintCloud();
   $('btn-share').textContent = c.role === 'owner' ? 'Share' : 'Share';
   if (sessionStorage.getItem('decks:after') === 'share') { sessionStorage.removeItem('decks:after'); setTimeout(() => $('btn-share').click(), 200); }
 }
 const rememberCloud = (id) => { try { const s = new Set(JSON.parse(localStorage.getItem('decks:cloudids') || '[]')); s.add(id); localStorage.setItem('decks:cloudids', JSON.stringify([...s].slice(-300))); } catch {} };
 
-/* A change from somewhere else (another device, another person): merge it into what is on screen without losing what is typed. */
-let applying = false;
-async function applyRemote() {
-  if (!cloud || applying || importing) return;
+/* ---- other people in the deck (live presence) ---- */
+const people = createPeople({
+  bar: $('people'), stage: $('stage'), cursors: $('cursors'), strip: $('strip'), panel: $('panel'), titleWrap: document.querySelector('.title-wrap'),
+  slides: () => deck?.slides || [], jump: (sid) => { const i = deck?.slides.findIndex((s) => s.id === sid); if (i >= 0) select(i); }, reduced,
+});
+/* tell the stream where this person is: the slide, the field and the pointer (the server checks every part) */
+function syncPresence() { cloud?.sync.live()?.set({ s: cur()?.id || null }); }
+{
+  const lv = () => cloud?.sync.live();
+  const field = (t) => (t instanceof Element ? t.closest('[data-fid]')?.dataset.fid || null : null);
+  for (const root of [$('panel'), $('title')]) {
+    root.addEventListener('focusin', (e) => { const f = field(e.target); if (f) lv()?.set({ f }); });
+    root.addEventListener('focusout', () => setTimeout(() => { if (!field(document.activeElement)) lv()?.set({ f: null }); }, 0));
+  }
+  const st = $('stage');
+  st.addEventListener('pointermove', (e) => {
+    if (!cloud || document.hidden || document.querySelector('.present-root')) return;
+    const r = st.getBoundingClientRect(); if (!r.width || !r.height) return;
+    lv()?.set({ x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) });
+  });
+  st.addEventListener('pointerleave', () => lv()?.set({ x: null, y: null }));
+}
+
+/* A change from somewhere else (another device, another person): merge it into what is on screen without losing what is typed.
+   `info.remote` is true for a change somebody else made (as opposed to this person's own undo), `info.by` who (from the server). */
+let applying = false, again = null, caret = null;
+/* where the caret is in the focused panel field, as a position inside the field's text in the document (taken just before the change lands) */
+function takeCaret() {
+  const a = document.activeElement, fid = a?.dataset?.fid;
+  if (!cloud || !fid || fid === 'dtitle' || !$('panel').contains(a) || !cur()) return null;
+  try { return captureCaret(cloud.sync.doc, cur().id, fid, a); } catch { return null; }
+}
+const stripSig = (d) => JSON.stringify([d.theme, d.slides.map((s) => [s.id, s.type, s.asset, s.title, s.lines, s.align, s.size, s.theme, s.transition?.effect, s.steps?.length])]);
+const slideSig = (sl, notes) => (sl ? JSON.stringify(notes ? sl : { ...sl, notes: undefined }) : '');
+/* the slides in both lists that are in the same relative order (the rest moved) */
+function stable(a, b) {
+  const t = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+  const keep = new Set(); let i = 0, j = 0;
+  while (i < a.length && j < b.length) { if (a[i] === b[j]) { keep.add(a[i]); i++; j++; } else if (t[i + 1][j] >= t[i][j + 1]) i++; else j++; }
+  return keep;
+}
+async function applyRemote(info = {}) {
+  if (!cloud || importing) return;
+  if (applying) { again = { remote: info.remote || again?.remote, by: info.by ?? again?.by }; return; }   // a burst: one more pass when this one is done
   applying = true;
-  try {
-    const c = cloud;
-    const json = c.sync.toJson();
-    await hydrateAssets(c.id, json.assets);
-    if (cloud !== c) return;
-    let d; try { d = cleanDeck({ ...json, id: c.id, updatedAt: Date.now() }, { local: true }); } catch { return; }
-    const curId = cur()?.id;
-    for (const aid of Object.keys(d.assets)) if (!blobs.has(aid)) { const rec = await store.getAsset(c.id, aid); if (rec) blobs.set(aid, { blob: rec.blob, url: URL.createObjectURL(rec.blob) }); }
-    deck = d;
-    const at = deck.slides.findIndex((s) => s.id === curId);
-    sel = at >= 0 ? at : clamp(sel, 0, Math.max(0, deck.slides.length - 1)); selStep = -1;
-    if ($('title').hidden) { $('title').value = deck.title === 'Untitled deck' ? '' : deck.title; setTitleUI(); }
-    $('empty').hidden = deck.slides.length > 0; $('work').hidden = !deck.slides.length;
-    ['btn-present', 'btn-present-menu'].forEach((id) => { $(id).disabled = !deck.slides.length; });
-    renderStrip();
-    if (!drawing || !document.querySelector('.stepbox.tmp')) renderStage();
-    const a = document.activeElement, fields = () => [...$('panel').querySelectorAll('input,textarea')];
-    const idx = $('panel').contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) ? fields().indexOf(a) : -1, ss = idx >= 0 ? a.selectionStart : 0, se = idx >= 0 ? a.selectionEnd : 0;
+  try { await applyOnce(info); } finally { applying = false; const n = again; again = null; if (n) applyRemote(n); }
+}
+const isObj = (v) => v && typeof v === 'object';
+/* Make `dst` equal to `src` while keeping dst's nested objects and arrays (the panel's event handlers hold on to them: replacing the
+   whole deck would leave them editing a copy nobody sees). */
+function mergeInto(dst, src) {
+  if (Array.isArray(dst) && Array.isArray(src)) {
+    dst.length = Math.min(dst.length, src.length);
+    src.forEach((v, i) => { if (i < dst.length && isObj(v) && isObj(dst[i]) && Array.isArray(v) === Array.isArray(dst[i])) mergeInto(dst[i], v); else dst[i] = v; });
+    return;
+  }
+  for (const k of Object.keys(dst)) if (!(k in src)) delete dst[k];
+  for (const [k, v] of Object.entries(src)) { if (isObj(v) && isObj(dst[k]) && Array.isArray(v) === Array.isArray(dst[k])) mergeInto(dst[k], v); else dst[k] = v; }
+}
+/* everything about a slide except the text people type (those fields are patched in place, the rest is drawn again) */
+const shapeOf = (s) => (s ? JSON.stringify({ ...s, title: 0, notes: 0, lines: 0, steps: (s.steps || []).map((st) => ({ ...st, label: 0 })) }) : '');
+const textOf = (s, fid) => (fid === 'title' ? s.title || '' : fid === 'notes' ? s.notes || '' : fid === 'lines' ? (s.lines || []).join('\n') : /^step\d+$/.test(fid) ? s.steps?.[+fid.slice(4)]?.label || '' : null);
+async function applyOnce(info) {
+  const c = cloud;
+  const json = c.sync.toJson();
+  if (Object.keys(json.assets).some((aid) => !blobs.has(aid))) await hydrateAssets(c.id, json.assets);   // no waiting at all in the common case
+  if (cloud !== c) return;
+  let d; try { d = cleanDeck({ ...json, id: c.id, updatedAt: Date.now() }, { local: true }); } catch { return; }
+  for (const aid of Object.keys(d.assets)) if (!blobs.has(aid)) { const rec = await store.getAsset(c.id, aid); if (rec) blobs.set(aid, { blob: rec.blob, url: URL.createObjectURL(rec.blob) }); }
+  if (cloud !== c) return;
+  const before = cur(), curId = before?.id, oldIdx = sel, cap = caret; caret = null;
+  const was = { strip: stripSig(deck), stage: slideSig(before, false), shape: shapeOf(before), ids: deck.slides.map((s) => s.id), steps: before?.steps?.length || 0, lines: [...(before?.lines || [])], gone: before ? JSON.parse(JSON.stringify(before)) : null };
+  // merge the document's deck into the one on screen, slide by slide by id, so objects the panel holds stay the live ones
+  const byId = new Map(deck.slides.map((s) => [s.id, s]));
+  const slides = d.slides.map((ns) => { const o = byId.get(ns.id); if (!o) return ns; mergeInto(o, ns); return o; });
+  const { slides: _s, ...rest } = d; mergeInto(deck, { ...rest, slides: deck.slides });   // (the slides array is spliced in place below)
+  deck.slides.splice(0, deck.slides.length, ...slides);
+  const at = deck.slides.findIndex((s) => s.id === curId);
+  const gone = !!curId && at < 0;
+  sel = at >= 0 ? at : clamp(oldIdx, 0, Math.max(0, deck.slides.length - 1));
+  if (at < 0 || !cur()?.steps?.[selStep]) selStep = -1;
+  if ($('title').hidden) { $('title').value = deck.title === 'Untitled deck' ? '' : deck.title; setTitleUI(); }
+  $('empty').hidden = deck.slides.length > 0; $('work').hidden = !deck.slides.length;
+  ['btn-present', 'btn-present-menu'].forEach((id) => { $(id).disabled = !deck.slides.length; });
+
+  // what changed, so only that is drawn again (a keystroke from somebody else must not rebuild every thumbnail), and what arrived fades in
+  const ids = deck.slides.map((s) => s.id), keep = stable(was.ids, ids);
+  arriving.clear(); arrivingSteps.clear();
+  if (info.remote && !reduced()) {
+    for (const sid of ids) if (!keep.has(sid)) arriving.add(sid);
+    if (at >= 0 && cur().steps.length > was.steps) for (let k = was.steps; k < cur().steps.length; k++) arrivingSteps.add(k);
+  }
+  const now = cur();
+  if (stripSig(deck) !== was.strip || arriving.size || ids.join() !== was.ids.join()) renderStrip();
+  arriving.clear();
+  if ((at < 0 || slideSig(now, false) !== was.stage) && (!drawing || !document.querySelector('.stepbox.tmp'))) renderStage();
+  arrivingSteps.clear();
+  if (at < 0 || shapeOf(now) !== was.shape) {
+    // something other than text changed on this slide (a step, the look, the transition): draw the panel again, keeping the caret
+    const a = document.activeElement, fid = $('panel').contains(a) ? a?.dataset?.fid : null;
     renderPanel();
-    if (idx >= 0) { const n = fields()[idx]; n?.focus(); try { n.setSelectionRange(ss, se); } catch {} }
-  } finally { applying = false; }
+    if (fid) {
+      const n = $('panel').querySelector(`[data-fid="${fid}"]`);
+      if (n) { n.focus({ preventScroll: true }); const r = at >= 0 && cap && resolveCaret(c.sync.doc, cap, n.value); if (r) { try { n.setSelectionRange(r.start, r.end, r.dir); } catch {} } }
+    }
+  } else {
+    // only text changed: patch the fields that differ and leave everything else alone (an open dropdown, a slider being dragged, the
+    // spaces and empty lines somebody is in the middle of typing)
+    for (const n of $('panel').querySelectorAll('[data-fid]')) {
+      const fid = n.dataset.fid, want = textOf(now, fid); if (want == null) continue;
+      const have = fid === 'lines' ? n.value.split('\n').map((l) => l.trim()).filter(Boolean).join('\n') : n.value;
+      if (have === want) continue;
+      const focused = n === document.activeElement, next = fid === 'lines' && focused ? mergeLines(n.value, was.lines, now.lines || []) : want;
+      n.value = next;
+      if (focused) { const r = cap && cap.fid === fid && resolveCaret(c.sync.doc, cap, next); if (r) { try { n.setSelectionRange(r.start, r.end, r.dir); } catch {} } }
+    }
+  }
+  people.afterPanel();
+  syncPresence();
+  if (gone && info.remote && was.gone) {
+    const who = info.by?.name || 'Someone', lost = was.gone;
+    toast(`${who} deleted that slide`, { label: 'Undo', run: () => {   // put it back as this person's own edit
+      if (deck.slides.some((s) => s.id === lost.id)) return;
+      deck.slides.splice(Math.min(oldIdx, deck.slides.length), 0, lost); sel = deck.slides.indexOf(lost); touch(); renderAll();
+    } });
+    announce(`${who} deleted the slide you were on. Moved to slide ${sel + 1}.`);
+  }
 }
 
 /* a deck this person can no longer open (deleted, access removed): its copy in this browser goes too */
@@ -934,7 +1072,7 @@ async function route() {
   onAccount(() => paintAccount());
   await route();
   document.documentElement.dataset.ready = '1';
-  window.__editor = { get deck() { return deck; }, get cloud() { return cloud; }, select, present, flush, move, closeMenu, go, account, home, applyRemote };
+  window.__editor = { get deck() { return deck; }, get cloud() { return cloud; }, select, present, flush, move, del, dup, closeMenu, go, account, home, applyRemote, people, get sel() { return sel; } };
   if (params.get('signin') === '1' && !account.email) {
     const next = params.get('next') || '';
     history.replaceState(null, '', location.pathname + (next ? `?next=${encodeURIComponent(next)}` : ''));

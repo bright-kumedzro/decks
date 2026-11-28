@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { startDev } from './dev.mjs';
 import { themeSuite } from './e2e-theme.mjs';
 import { cloudSuite } from './e2e-cloud.mjs';
+import { liveSuite } from './e2e-live.mjs';
 import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -397,6 +398,9 @@ try {
     const cl = await cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, PDF_MIN, importPdf });
     await themeSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, editorCtx, viewerUrl: cl.viewerUrl, deckId: localDeckId, root });
   }
+
+  /* ---------------- live co-editing ---------------- */
+  if (want('live') || !only) await liveSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
 
   /* ---------------- editor chrome, focus kinds, transitions, phone, viewer ---------------- */
   if (want('ui') || !only) {

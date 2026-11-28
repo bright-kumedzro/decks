@@ -18,6 +18,9 @@
       "destination": "/"
     }
   ],
+  "functions": {
+    "api/ws.js": { "maxDuration": 300 }
+  },
   "schedules": {
     "cleanup": {
       "schedule": "0 3 * * *",

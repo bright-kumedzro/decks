@@ -495,3 +495,57 @@ body[data-mode='home'] .top .actions { margin-left: auto; }
 .gen-paper:not(.go) .b { clip-path: polygon(calc(44% + var(--k, 0) * 3%) 0, 100% 0, 100% 100%, calc(62% + var(--k, 0) * 2%) 100%); }
 
 #sh-msg { margin: 10px 0 0; min-height: 1.3em; }
+
+/* ---------------- live co-editing: who is here, calmly ----------------
+   Colours come from the server (the same six as the share dialog and the emails) as --pc; text on them is white, as in .av. */
+.people { display: flex; align-items: center; padding-left: 6px; }
+.people[hidden] { display: none; }
+.pav { position: relative; appearance: none; border: 2px solid var(--bg); background: var(--pc, var(--accent)); color: #fff; width: 32px; height: 32px; border-radius: 50%; margin-left: -8px; padding: 0; cursor: pointer; display: inline-grid; place-items: center; font: 700 13px/1 inherit; transition: transform .18s ease, margin .18s ease; animation: pav-in .35s ease both; }
+.pav:first-child { margin-left: 0; }
+.pav:hover, .pav:focus-visible { transform: translateY(-2px); z-index: 3; }
+.pav:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.pav-i { pointer-events: none; }
+.pav-dot { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: #2e9d5b; border: 2px solid var(--bg); }
+.pav-more { background: var(--raise); color: var(--ink); border-color: var(--bg); font-size: 12px; }
+.pav-more[aria-expanded='true'] { border-color: var(--accent); }
+.pav-tip { position: absolute; top: calc(100% + 8px); left: 50%; transform: translate(-50%, -4px); background: var(--ink); color: var(--bg); border-radius: 10px; padding: 6px 10px; text-align: left; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; z-index: 30; font-weight: 600; font-size: 13px; display: grid; gap: 1px; }
+.pav-tip small { font-weight: 500; font-size: 11.5px; opacity: .8; }
+.pav:hover .pav-tip, .pav:focus-visible .pav-tip { opacity: 1; transform: translate(-50%, 0); }
+@keyframes pav-in { from { opacity: 0; transform: scale(.7); } }
+
+/* the save indicator's connection word */
+.saved[data-conn='live'][data-state='saved']::before { background: var(--live, #2e9d5b); box-shadow: 0 0 0 0 rgba(46, 157, 91, .5); animation: live-ring 2.4s ease-out infinite; }
+.saved[data-conn='reconnecting'][data-state='saved']::before { background: #d99a1a; animation: pulse 1s ease-in-out infinite; }
+@keyframes live-ring { 0% { box-shadow: 0 0 0 0 rgba(46, 157, 91, .45); } 70%, 100% { box-shadow: 0 0 0 6px rgba(46, 157, 91, 0); } }
+
+/* the filmstrip: an outline in the person's colour and tiny avatars on the slide they are on */
+.sl.has-peer .sl-thumb { outline: 2px solid var(--pc); outline-offset: 2px; transition: outline-color .25s; }
+.sl-peers { position: absolute; top: 10px; right: 10px; display: flex; pointer-events: none; z-index: 2; }
+.sl-peers .mini { width: 18px; height: 18px; border-radius: 50%; background: var(--pc); color: #fff; border: 2px solid var(--bg); display: grid; place-items: center; font: 700 9px/1 inherit; margin-left: -6px; animation: pav-in .3s ease both; box-sizing: content-box; }
+.sl-peers .mini:first-child { margin-left: 0; }
+.sl-peers .mini.more { background: var(--ink); color: var(--bg); }
+.sl.arrive { animation: arrive .9s ease both; }
+@keyframes arrive { 0% { opacity: 0; transform: translateY(-8px) scale(.97); background: var(--tint); } 100% { opacity: 1; transform: none; } }
+.stepbox.arrive { animation: arrive-box .9s ease both; }
+@keyframes arrive-box { from { opacity: 0; transform: scale(1.06); } }
+
+/* live cursors on the stage: smoothed, with a name, gone after a few quiet seconds */
+.cursors { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+.pc { position: absolute; color: var(--pc); opacity: 0; transition: left .12s linear, top .12s linear, opacity .35s ease; will-change: left, top; }
+.pc.on { opacity: 1; } .pc.on.idle { opacity: 0; }
+.pc-a { display: block; width: 18px; height: 20px; margin: -2px 0 0 -3px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .4)); }
+.pc-a svg { width: 100%; height: 100%; display: block; }
+.pc-l { position: absolute; left: 14px; top: 16px; background: var(--pc); color: #fff; font: 700 11px/1 'Plus Jakarta Sans', system-ui, sans-serif; padding: 4px 8px; border-radius: 999px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+
+/* a field somebody else is in: a ring in their colour and a chip with their name */
+.peer-host { position: relative; }
+.peer-ring { box-shadow: 0 0 0 2px var(--pc), 0 0 0 5px color-mix(in srgb, var(--pc) 22%, transparent) !important; border-color: var(--pc) !important; transition: box-shadow .25s; }
+.peer-chip { position: absolute; top: 0; right: 0; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; background: var(--pc); color: #fff; font: 700 11px/1 'Plus Jakarta Sans', system-ui, sans-serif; padding: 4px 9px 4px 4px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); animation: pav-in .3s ease both; z-index: 2; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peer-chip i { font-style: normal; width: 16px; height: 16px; border-radius: 50%; background: rgba(255, 255, 255, .25); display: grid; place-items: center; font-size: 9px; flex: none; }
+.peer-chip.below { top: calc(100% + 4px); right: auto; left: 8px; }
+@media (max-width: 900px) { .people { order: 2; } .pav { width: 34px; height: 34px; } }
+@media (prefers-reduced-motion: reduce) {
+  .pav, .sl-peers .mini, .peer-chip, .sl.arrive, .stepbox.arrive { animation: none; }
+  .pc { transition: opacity .01ms; } .pav, .pav-tip { transition: none; }
+  .saved[data-conn='live'][data-state='saved']::before { animation: none; }
+}

@@ -18,6 +18,9 @@ export async function startDev({ port = 3100, persist = false, quiet = false, en
   const { __setSql } = await import('../lib/db.js');
   const { memSql } = await import('./lib/pg.mjs');
   const { __setMailer } = await import('../lib/mail.js');
+  const { __setPubsub, createMemoryPubsub } = await import('../lib/pubsub.js');
+  const { __setHub, sharedHub } = await import('../lib/collab.js');
+  __setPubsub(createMemoryPubsub()); __setHub(null);   // live editing runs in this process (the real thing is Postgres LISTEN/NOTIFY, lib/pubsub.js)
   const store = memoryStore(`http://localhost:${port}/__blob/`);
   const dataFile = join(root, '.devdata', 'blob.json');
   if (persist && existsSync(dataFile)) for (const [k, v] of Object.entries(JSON.parse(readFileSync(dataFile, 'utf8')))) store.files.set(k, { body: Buffer.from(v.b, 'base64'), contentType: v.t });
@@ -83,14 +86,24 @@ export async function startDev({ port = 3100, persist = false, quiet = false, en
         req.body = !raw.length ? undefined : /^application\/json/i.test(ct) ? (() => { try { return JSON.parse(raw.toString('utf8')); } catch { return raw.toString('utf8'); } })() : /^text\//i.test(ct) ? raw.toString('utf8') : raw;   // like Vercel: JSON object, text string, else Buffer
         res.status = (c) => { res.statusCode = c; return res; };
         mods.set(m.r.file, mods.get(m.r.file) || (await import(pathToFileURL(m.r.file).href)));
-        return await mods.get(m.r.file).default(req, res);
+        const fn = mods.get(m.r.file).default;
+        return typeof fn === 'function' ? await fn(req, res) : fn.emit('request', req, res);   // a function that exports an http.Server (api/ws.js)
       }
       if (url.pathname.startsWith('/api/')) { res.statusCode = 404; return res.end('{}'); }
       serveStatic(join(root, 'public'), path !== url.pathname ? path : url.pathname, res);   // a rewrite to a static file (/e/<id> -> /index.html)
     } catch (e) { console.error('dev error', e); if (!res.headersSent) res.statusCode = 500; res.end('error'); }
   });
+  app.on('upgrade', async (req, socket, head) => {   // WebSocket upgrades go to the function that serves them, like Vercel does
+    try {
+      const url = new URL(req.url, 'http://x');
+      const m = url.pathname.startsWith('/api/') ? match(url.pathname) : null;
+      if (!m) return socket.destroy();
+      mods.set(m.r.file, mods.get(m.r.file) || (await import(pathToFileURL(m.r.file).href)));
+      mods.get(m.r.file).default.emit('upgrade', req, socket, head);
+    } catch (e) { console.error('dev upgrade error', e?.message); socket.destroy(); }
+  });
   await new Promise((r) => app.listen(port, r));
-  return { app, store, priv, sql, mails, close: () => new Promise((r) => { app.closeAllConnections?.(); app.close(r); }) };
+  return { app, store, priv, sql, mails, hub: () => sharedHub(), close: async () => { try { (await sharedHub()).closeAll(); } catch {} __setHub(null); return new Promise((r) => { app.closeAllConnections?.(); app.close(r); }); } };
 }
 
 function resolveStatic(pathname) {

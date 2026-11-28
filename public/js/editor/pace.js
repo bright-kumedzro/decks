@@ -3,3 +3,5 @@
    back to the front, starts again at 2 s. A hidden tab does not poll at all. */
 export const POLL = { min: 2000, max: 15000, factor: 1.5 };
 export const nextDelay = (delay, changed) => (changed ? POLL.min : Math.min(POLL.max, Math.round(delay * POLL.factor)));
+/* While the live stream is up the poll is only a safety net (a missed notification, a listener that reconnected). */
+export const LIVE_POLL = 45000;

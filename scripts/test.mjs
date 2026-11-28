@@ -92,6 +92,13 @@ try {
   ok(sources.every((f) => !/jsdelivr|unpkg|cdnjs/.test(readFileSync(f, 'utf8'))), 'no CDN host appears in the app, the viewer or any CSP');
   ok(existsSync('public/vendor/yjs/doc.js') && existsSync('public/vendor/pdfjs/pdf.min.mjs'), 'Yjs, pdf.js and Reveal are vendored (bundled by npm run build)');
   ok(JSON.parse(readFileSync('vercel.json', 'utf8')).schedules.cleanup.path === '/api/cleanup', 'daily cleanup schedule declared');
+  console.log('live co-editing: static checks');
+  const vj = JSON.parse(readFileSync('vercel.json', 'utf8')), wsSrc = readFileSync('api/ws.js', 'utf8'), collab = readFileSync('lib/collab.js', 'utf8'), pubsub = readFileSync('lib/pubsub.js', 'utf8');
+  ok(vj.functions?.['api/ws.js']?.maxDuration === 300, 'the socket function is declared with the 300 s maximum duration (the stream closes itself before it and the client resumes)');
+  ok(wsSrc.indexOf('originOk(req)') > 0 && wsSrc.indexOf('originOk(req)') < wsSrc.indexOf('currentUser(req)') && wsSrc.indexOf('currentUser(req)') < wsSrc.indexOf('handleUpgrade('), 'the socket handshake checks Origin, then the session, before any upgrade');
+  ok(wsSrc.includes('canWrite(role)') && !/appendUpdate|commitUpdate/.test(wsSrc + collab), 'only owners and editors get a stream, and the stream code never writes a document');
+  ok(!/applyUpdate|encodeState|docToJson|getMap/.test(pubsub), 'the pub/sub module handles opaque control strings: no document handling in it');
+  ok(/connect-src 'self'[ ;]/.test(edCsp) && !/\bwss?:/.test(edCsp), "the CSP still says connect-src 'self' (it covers the same-origin socket) and does not open ws: or wss: wholesale");
 } finally { /* nothing to close */ }
 console.log(`
 ${pass} passed, ${fail} failed`);
