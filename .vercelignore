@@ -1,0 +1,5 @@
+out/
+.devdata/
+scripts/
+*.pdf
+.env*

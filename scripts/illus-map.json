@@ -1,0 +1,8 @@
+{
+  "empty-decks": ["Documents-rafiki.svg", []],
+  "import-failed": ["504 Error Gateway Timeout-bro.svg", ["freepik--Text--"]],
+  "too-many-pages": ["Error 429-rafiki.svg", ["freepik--sign-1--", "freepik--sign-2--"]],
+  "not-found": ["404 error with portals-pana.svg", []],
+  "offline": ["No connection-rafiki.svg", []],
+  "publish-not-configured": ["404 Error Page not Found with people connecting a plug-bro.svg", ["freepik--Text--"]]
+}
