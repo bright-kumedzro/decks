@@ -15,12 +15,12 @@ const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
 const PRESENCE_MS = 60, BEAT_MS = 4000, HIDDEN_CLOSE_MS = 60_000, IDLE_MS = 12 * 60_000;
 
 export function openLive(id, { seq, onUpdate, onState, onPeers, onBye, url, idleMs = IDLE_MS, now = Date.now } = {}) {
-  let byeWhy = '', ws = null, state = 'off', tries = 0, timer = 0, closed = false, wasLive = false, me = null, helloAt = 0;
+  let byeWhy = '', myC = '', ws = null, state = 'off', tries = 0, timer = 0, closed = false, wasLive = false, me = null, helloAt = 0;
   const peers = new Map();            // connection id -> peer (the server composed every field)
   let mine = { s: null, f: null, x: null, y: null }, sentKey = '', sendT = 0, lastSend = 0, beatT = 0, hiddenT = 0;
   let lastInput = now(), idle = false, idleT = 0;
   const set = (s) => { if (state !== s) { state = s; onState?.(s); } };
-  const list = () => [...peers.values()].filter((p) => p.k !== me?.k);   // other people (your own other tab is not shown to you)
+  const list = () => [...peers.values()].filter((p) => p.c !== myC);   // everyone but this very connection (your own other window is included: the editor shows it as "You")
   const emit = () => onPeers?.(list());
 
   const wsUrl = () => url?.(since()) || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws?deck=${encodeURIComponent(id)}&since=${since()}`;
@@ -59,7 +59,7 @@ export function openLive(id, { seq, onUpdate, onState, onPeers, onBye, url, idle
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (m.t === 'hello') {
-      me = m.me || null; helloAt = Date.now(); tries = 0; wasLive = true; peers.clear();
+      me = m.me || null; myC = typeof m.c === 'string' ? m.c : ''; helloAt = Date.now(); tries = 0; wasLive = true; peers.clear();
       for (const p of m.peers || []) if (p && p.c) peers.set(p.c, p);
       set('live'); emit();
       clearInterval(beatT); beatT = setInterval(() => { sentKey = ''; flush(); }, BEAT_MS);   // the server also expires us after ~15 s of silence

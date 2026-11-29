@@ -550,3 +550,71 @@ body[data-mode='home'] .top .actions { margin-left: auto; }
   .pc { transition: opacity .01ms; } .pav, .pav-tip { transition: none; }
   .saved[data-conn='live'][data-state='saved']::before { animation: none; }
 }
+
+/* ---- Batch: import dialogs, placeholder slides, apply-to-all, multi-select ---- */
+.imp-sub { min-height: 1.4em; margin: 6px 0 0; }
+.field-err { color: var(--danger); font-size: 13px; font-weight: 600; margin: 6px 0 0; }
+#dlg-pages .field { margin-top: 12px; }
+#dlg-pages input[type='text'] { height: 44px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); color: var(--ink); padding: 0 14px; font: inherit; width: 100%; box-sizing: border-box; }
+#dlg-pages input[aria-invalid='true'] { border-color: var(--danger); }
+.dlg-actions.stack { flex-direction: column; align-items: stretch; }
+.dlg-actions.stack .btn { width: 100%; justify-content: center; }
+#ap-body { margin-top: 6px; max-height: min(60vh, 520px); overflow: auto; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--soft); }
+
+/* a PDF page that could not be imported */
+.pending-thumb { display: grid; place-content: center; justify-items: center; text-align: center; gap: 2px; width: 100%; height: 100%; padding: 4px; background: repeating-linear-gradient(135deg, var(--thumb), var(--thumb) 8px, var(--raise) 8px, var(--raise) 16px); color: var(--soft); font-size: 11px; font-weight: 700; }
+.pending-thumb b { color: var(--ink); font-size: 12px; }
+.missing.big.pending-note { gap: 10px; padding: 24px; }
+.missing.big.pending-note .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 4px; }
+
+/* Apply to all */
+.applyall { display: flex; justify-content: flex-start; margin-top: 8px; }
+.row .applyall { margin: 0; }
+.field .applyall { margin-top: 6px; }
+
+/* Multi-select in the filmstrip */
+.selbar { position: sticky; top: -12px; z-index: 8; margin: -12px -12px 10px; padding: 10px 12px; background: var(--tint); border-bottom: 1px solid var(--tint-ring); backdrop-filter: blur(6px); display: grid; gap: 8px; }
+.sel-count { font-weight: 800; font-size: 14px; }
+.sel-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.sel-acts .btn { height: 34px; padding: 0 12px; font-size: 13px; }
+.sl-check { display: none; position: absolute; left: 10px; top: 10px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(12, 12, 12, .55); z-index: 3; place-items: center; pointer-events: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); }
+.sl-check svg { width: 14px; height: 14px; stroke: #fff; stroke-width: 3; fill: none; opacity: 0; }
+.strip-list.selecting .sl-check { display: grid; }
+.sl.multi { border-color: var(--accent); background: var(--tint); box-shadow: inset 0 0 0 1px var(--accent); }
+.sl.multi .sl-check { background: var(--accent); border-color: var(--accent); }
+.sl.multi .sl-check svg { opacity: 1; stroke: var(--on-accent); }
+.sl.multi .sl-thumb { outline: 3px solid var(--accent); outline-offset: -3px; }
+.strip-list.selecting .sl-grip { display: none !important; }
+@media (max-width: 900px) {
+  .selbar { position: sticky; left: 0; top: auto; margin: 0 0 8px; width: calc(100vw - 24px); box-sizing: border-box; border-radius: 12px; border: 1px solid var(--tint-ring); }
+  .sl-check { width: 26px; height: 26px; }
+}
+
+/* Confirmation dialog (ui/confirm.js) */
+.confirm-dlg { animation: cf-in .16s ease both; }
+.confirm-dlg h2 { overflow-wrap: anywhere; }
+.btn.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 700; }
+.btn.danger-solid:hover:not(:disabled) { background: var(--danger); filter: brightness(1.1); border-color: var(--danger); }
+@keyframes cf-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+@media (max-width: 640px) {
+  .confirm-dlg { margin: auto 0 0; width: 100%; max-width: none; border-radius: 22px 22px 0 0; padding-bottom: max(24px, env(safe-area-inset-bottom)); animation-name: cf-sheet; }
+  .confirm-dlg .dlg-actions { flex-direction: column-reverse; align-items: stretch; }
+  .confirm-dlg .btn { height: 48px; }
+  @keyframes cf-sheet { from { transform: translateY(100%); } }
+}
+@media (prefers-reduced-motion: reduce) { .confirm-dlg { animation: none; } }
+.saved[data-state='trouble']::before { display: inline-block; background: var(--danger); }
+.saved-details { background: none; border: 0; padding: 0 4px; color: var(--faint); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.saved-details:hover, .saved-details:focus-visible { color: var(--ink); }
+.upgrade { position: fixed; left: 16px; bottom: 16px; z-index: 440; display: flex; align-items: center; gap: 10px; background: var(--dlg); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px 8px 6px 16px; font-size: 13px; font-weight: 600; box-shadow: var(--shadow); }
+@media (max-width: 640px) { .upgrade { left: 12px; right: 12px; bottom: 12px; justify-content: space-between; } }
+
+/* your own other windows: visible, but quieter than other people (lighter, dashed ring) */
+.pav-self { background: transparent; color: var(--pc, var(--accent)); border: 2px dashed var(--pc, var(--accent)); opacity: .85; }
+.pav-self .pav-i { font-weight: 700; }
+.sl.has-self .sl-thumb { outline: 2px dashed var(--pc); outline-offset: 2px; opacity: .95; }
+.sl-peers.self .mini { background: transparent; color: var(--pc); border: 2px dashed var(--pc); }
+.pc.self { opacity: .7; } .pc.self .pc-l { background: transparent; color: var(--pc); border: 1px dashed var(--pc); }
+.peer-chip.self { background: var(--bg); color: var(--pc); border: 1px dashed var(--pc); }
+.peer-self.peer-ring { outline-style: dashed; }

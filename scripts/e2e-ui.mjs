@@ -195,6 +195,7 @@ export async function uiSuite({ browser, newPage, shot, ok, sleep, ready, dev, U
   await page.evaluate(() => document.querySelector('#strip .sl:nth-child(3) .ins').click()); await page.waitForSelector('.menu');
   const [chooser] = await Promise.all([page.waitForFileChooser(), pickItem(page, 'Import PDF pages here')]);
   await chooser.accept([resolve(root, 'out/minimal.pdf')]);
+  await page.waitForFunction(() => document.getElementById('dlg-pages').open, { timeout: 60000 }); await page.click('#pg-go');
   await page.waitForFunction((n) => !document.getElementById('dlg-import').open && window.__editor.deck.slides.length >= n + 3, { timeout: 120000 }, before.length);
   await sleep(400);
   d = await deckOf(page);

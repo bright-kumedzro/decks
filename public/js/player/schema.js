@@ -10,6 +10,7 @@
        each slide also: transition: {effect, duration 200..10000 ms, direction?}, notes?,
        steps: [{kind: "zoom"|"spotlight"|"highlight"|"circle"|"arrow"|"blur"|"reveal"|"magnify", rect: {x,y,w,h}, label?}]
        (a step of a kind this code does not know is kept, and the player skips it; statement slides can have steps too) ] } */
+import { cleanImport, HASH, MAX_IMPORTS, MAX_PDF_PAGES } from './pages.js';
 export const LIMITS = { slides: 80, bytes: 40 * 1024 * 1024, json: 600 * 1024, asset: 4 * 1024 * 1024, lines: 12, steps: 24, hotspots: 60, notes: 5000 };
 export const EFFECTS = ['none', 'fade', 'push', 'slideover', 'wipe', 'zoomin', 'zoomout', 'flip', 'cube', 'iris', 'blinds', 'pixel',
   'fire', 'water', 'air', 'earth', 'lightning', 'frost', 'snow', 'clone', 'vortex', 'spiral', 'blade', 'storm', 'twister', 'magma', 'shuriken', 'curl', 'fold', 'draw'];
@@ -73,17 +74,29 @@ export function cleanDeck(d, opts = {}) {
     if (out.type === 'image') {
       if (!assets[s.asset]) throw bad(`Slide ${n + 1} is missing its image.`);
       out.asset = s.asset;
+      // a low-resolution preview of a PDF page, waiting for its full-quality version: remembers which file and page (never published)
+      if ((opts.local || opts.cloud) && s.lo === true && typeof s.src === 'string' && HASH.test(s.src) && Number.isInteger(s.page) && s.page >= 1 && s.page <= MAX_PDF_PAGES) { out.lo = true; out.src = s.src; out.page = s.page; }
       out.hotspots = (Array.isArray(s.hotspots) ? s.hotspots : []).slice(0, LIMITS.hotspots).map((h) => { const r = rect(h), url = cleanUrl(h?.url); return r && url ? { ...r, url } : null; }).filter(Boolean);
     } else if (out.type === 'statement') {
       out.lines = (Array.isArray(s.lines) ? s.lines : []).slice(0, LIMITS.lines).map((l) => str(l, 200)).filter((l) => l.trim());
       out.align = s.align === 'center' ? 'center' : 'left';
       out.size = ['m', 'l', 'xl'].includes(s.size) ? s.size : 'l';
       if (s.theme) out.theme = theme(s.theme);
+    } else if (out.type === 'pending') {
+      // a PDF page that could not be imported: the slide remembers which file (hash) and page, so it can be retried
+      if (typeof s.src === 'string' && HASH.test(s.src) && Number.isInteger(s.page) && s.page >= 1 && s.page <= MAX_PDF_PAGES) { out.src = s.src; out.page = s.page; }
+      out.steps = [];
     } else out.steps = [];
     return out;
   });
   const og = typeof d.og === 'string' && assets[d.og] ? d.og : undefined;
   const clean = { version: 1, title: str(d.title, 120) || 'Untitled deck', aspect: '16:9', theme: theme(d.theme), og, assets, slides };
+  if (opts.local || opts.cloud) {
+    // which PDFs this deck was imported from: { <sha256 of the file>: { pages, done: "1-31,40" } } (never in a published copy)
+    const imports = {};
+    if (d.imports && typeof d.imports === 'object' && !Array.isArray(d.imports)) for (const [h, r] of Object.entries(d.imports).slice(0, MAX_IMPORTS)) { const c = HASH.test(h) && cleanImport(r); if (c) imports[h] = c; }
+    if (Object.keys(imports).length) clean.imports = imports;
+  }
   if (opts.local) {
     clean.id = ID.test(d.id) ? d.id : (() => { throw bad('Deck has no id.'); })();
     clean.updatedAt = num(d.updatedAt, 0, 8.64e15, Date.now());

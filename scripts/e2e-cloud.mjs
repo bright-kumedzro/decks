@@ -146,7 +146,7 @@ export async function cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev
   ok(await A.$eval('#sh-access', (b) => /Restricted/.test(b.textContent)), 'a new deck is Restricted');
   await shot(A, 'C-share-restricted-1440-light');
   await A.focus('#sh-access'); await A.keyboard.press('Enter');
-  ok(await A.$eval('#sh-access', (b) => b.getAttribute('aria-expanded') === 'true') && await A.$$eval('[role=listbox] [role=option]', (o) => o.length === 2), 'Enter opens the listbox with two options');
+  ok(await A.$eval('#sh-access', (b) => b.getAttribute('aria-expanded') === 'true') && await A.$$eval('.sel-list [role=option]', (o) => o.length === 2), 'Enter opens the listbox with two options');
   ok(await A.$$eval('[role=listbox] .sel-d', (d) => d.map((x) => x.textContent).join('|') === 'Only people with access can open it|Anyone with the link can view, no sign-in'), 'each option carries its one-line description');
   ok(await A.$eval('#sh-access', (b) => document.getElementById(b.getAttribute('aria-activedescendant'))?.getAttribute('role') === 'option'), 'aria-activedescendant points at the highlighted option');
   await shot(A, 'C-select-open-1440-light');
@@ -163,7 +163,7 @@ export async function cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev
   await A.mouse.click(5, 5); await sleep(150);
   ok(await A.$eval('#sh-access', (b) => b.getAttribute('aria-expanded') === 'false'), 'a click outside closes it');
   await A.click('#sh-role'); await A.waitForSelector('[role=listbox]');
-  ok(await A.$$eval('[role=listbox] [role=option]', (o) => o.map((x) => x.textContent.trim()).join() === 'Can view,Can edit'), 'the role dropdown offers Can view and Can edit');
+  ok(await A.$$eval('.sel-list [role=option]', (o) => o.map((x) => x.textContent.trim()).join() === 'Can view,Can edit'), 'the role dropdown offers Can view and Can edit');
   await A.keyboard.press('Escape');
 
   /* --- share: a viewer and an editor --- */
@@ -253,7 +253,7 @@ export async function cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev
   await A.keyboard.press('Enter'); await A.keyboard.press('End'); await A.keyboard.press('Enter');
   ok(await waitFor(() => A.$$eval('#sh-people .person', (p) => p.length === 2)), 'Remove access takes the person out of the list');
   await front(V.page); await V.page.reload({ waitUntil: 'networkidle2' }); await sleep(500);
-  ok(/You need access/.test(await V.page.$eval('h1', (h) => h.textContent)), 'the removed viewer is blocked on the next load');
+  ok(/have access to this deck/.test(await V.page.$eval('h1', (h) => h.textContent)), 'the removed viewer is blocked on the next load (and is still signed in: "Go to your decks")');
   await front(A); await A.click('#sh-done-btn');
   await E.ctx.close(); await V.ctx.close();
 

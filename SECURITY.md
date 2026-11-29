@@ -67,8 +67,12 @@ a failed call) the 15 second window is the fallback. Restricted responses are `p
    text a requester typed. Signing in on a browser that has another session revokes that session. The same work is done for every address, allowed or not; only the email is
    conditional and it is sent after the response. Sessions are random 256-bit tokens, stored as SHA-256, revocable.
 5. **Who may sign in.** `ALLOWED_OWNERS` (or `SIGNUP=open`) may sign in and own decks. An address holding a deck invite may also sign
-   in (`INVITEES_MAY_SIGN_IN`, on unless `0`) but cannot create decks. Both are re-checked on every request, so removing an address
-   or its last invite ends its sessions at once.
+   in (`INVITEES_MAY_SIGN_IN`, on unless `0`) but cannot create decks. The allow-list gates *starting* a sign-in and the owner's powers
+   (creating decks, sharing: `allowed()` is re-checked on every request), not the validity of a session that was already verified by an
+   emailed code: an account that loses its last invite (or is removed from `ALLOWED_OWNERS`) stays signed in until the session expires, is
+   revoked or signed out, but sees nothing it has no access to, cannot create decks, and has to be invited again to open a deck (which
+   needs no new sign-in). Access to any one deck is still decided per request from the database (`deck_members`), so removal from a deck
+   is immediate. The same work is still done for every address at `/request`.
 6. **Rate limits** are fixed-window counters in Postgres (`rate_limits`), shared by all instances, keyed by an HMAC of the subject
    (never a raw IP or email). Sign-in email: 10/hour per address (plus-addressing folded), 3/hour per (IP, address) pair and 20/hour per IP; code attempts 30/hour
    per address and 60/hour per IP; link redemption 60/hour per IP; API 3000/hour per user; the sync poll (GET updates) has its own

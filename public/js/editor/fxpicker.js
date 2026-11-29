@@ -36,7 +36,7 @@ function mini(kind) {
 let fx2 = null;
 const loadFx2 = () => (fx2 ||= import('../player/fx2.js').catch(() => null));
 
-export function effectPicker({ effect, direction, disabled = false, onChange }) {
+export function effectPicker({ effect, direction, disabled = false, onChange, id = 'fxp-body', open = false }) {
   let cur = effect, dir = direction || DIRECTIONS[effect]?.[0] || null;
   const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const tiles = new Map();
@@ -103,8 +103,8 @@ export function effectPicker({ effect, direction, disabled = false, onChange }) 
 
   const summary = el('div', { class: 'fxs' });
   const dirBox = el('div', { class: 'fxdir', role: 'group', 'aria-label': 'Direction' });
-  const body = el('div', { class: 'fxp-body', id: 'fxp-body', hidden: true });
-  const toggle = el('button', { type: 'button', class: 'btn sm', 'aria-expanded': 'false', 'aria-controls': 'fxp-body', disabled: disabled || null, onclick: () => { const open = body.hidden; body.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? 'Done' : 'Change effect'; if (open) { search.focus(); freeze(); } } , text: 'Change effect' });
+  const body = el('div', { class: 'fxp-body', id, hidden: !open });
+  const toggle = el('button', { type: 'button', class: 'btn sm', 'aria-expanded': String(open), 'aria-controls': id, disabled: disabled || null, onclick: () => { const open = body.hidden; body.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? 'Done' : 'Change effect'; if (open) { search.focus(); freeze(); } } , text: open ? 'Done' : 'Change effect' });
   const search = el('input', { type: 'search', class: 'fxq', placeholder: 'Search effects', 'aria-label': 'Search effects', autocomplete: 'off', oninput: () => filter(search.value) });
   const groupsEl = el('div', { class: 'fxg-wrap', role: 'radiogroup', 'aria-label': 'Transition effect' });
   const none = el('p', { class: 'muted small', text: 'No effect matches.', hidden: true });
@@ -150,6 +150,7 @@ export function effectPicker({ effect, direction, disabled = false, onChange }) 
   // radio buttons are picked with Space or Enter (a native click)
 
   paint();
+  if (open) freeze();
   const root = el('div', { class: 'fxp' }, el('div', { class: 'fxrow' }, summary, toggle), dirBox, body);
   return { root, setDisabled() {}, destroy() { stop(); frozen.forEach((d) => d.destroy?.()); } };
 }

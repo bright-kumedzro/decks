@@ -3,6 +3,7 @@
 
    root Y.Map "deck":
      title: Y.Text   theme: Y.Map{name,bg,ink,accent,font}   og: string   assets: Y.Map<assetId, Y.Map{w,h,type,size}>
+     imports: Y.Map<sha256 hex, Y.Map{pages, done: "1-31,40"}>   (which PDFs the slides came from, and which of their pages are in)
      slides: Y.Array<Y.Map{ id, type, asset, align, size, title: Y.Text, notes: Y.Text,
         transition: Y.Map{effect,duration,direction}, theme: Y.Map, lines: Y.Array<Y.Text>,
         hotspots: Y.Array<Y.Map{x,y,w,h,url}>, steps: Y.Array<Y.Map{kind, rect: Y.Map{x,y,w,h}, label: Y.Text}> }>
@@ -12,6 +13,7 @@
    checkShape() is the server's strict structural validation: unknown keys, wrong types and oversized strings are refused. */
 import * as Y from 'yjs';
 import { ContentType, ContentString, ContentAny } from 'yjs';
+import { cleanImport, HASH, MAX_IMPORTS, MAX_PDF_PAGES, parseRanges, RANGES_MAX } from '../player/pages.js';
 export { Y };
 export const ROOT = 'deck';
 
@@ -24,7 +26,7 @@ const arr = (a) => (isArr(a) ? a.toArray() : []);
 /* ---------------- Y -> JSON ---------------- */
 export function slideToJson(m) {
   const s = { id: scalar(m.get('id')), type: scalar(m.get('type')) };
-  for (const k of ['asset', 'align', 'size']) { const v = scalar(m.get(k)); if (v !== undefined) s[k] = v; }
+  for (const k of ['asset', 'align', 'size', 'src', 'page', 'lo']) { const v = scalar(m.get(k)); if (v !== undefined) s[k] = v; }
   for (const k of ['title', 'notes']) { const v = txt(m.get(k)); if (v !== undefined) s[k] = v; }
   const tr = plain(m.get('transition'), ['effect', 'duration', 'direction']); if (tr) s.transition = tr;
   const th = plain(m.get('theme'), ['name', 'bg', 'ink', 'accent', 'font']); if (th) s.theme = th;
@@ -40,6 +42,8 @@ export function docToJson(doc) {
   if (isMap(am)) for (const [k, v] of am.entries()) if (isMap(v)) assets[k] = plain(v, ['w', 'h', 'type', 'size']);
   const out = { version: 1, title: txt(r.get('title')) ?? 'Untitled deck', aspect: '16:9', theme: plain(r.get('theme'), ['name', 'bg', 'ink', 'accent', 'font']) || {}, assets, slides: arr(r.get('slides')).filter(isMap).map(slideToJson) };
   const og = scalar(r.get('og')); if (og) out.og = og;
+  const im = r.get('imports');
+  if (isMap(im) && im.size) { out.imports = {}; for (const [k, v] of im.entries()) if (isMap(v)) out.imports[k] = plain(v, ['pages', 'done']); }
   return out;
 }
 
@@ -80,7 +84,7 @@ const mkMap = Object.assign(() => new Y.Map(), { check: isMap });
 const mkText = Object.assign(() => new Y.Text(), { check: isText });
 
 function syncSlide(m, s) {
-  for (const k of ['id', 'type', 'asset', 'align', 'size']) setVal(m, k, scalar(s[k]));
+  for (const k of ['id', 'type', 'asset', 'align', 'size', 'src', 'page', 'lo']) setVal(m, k, scalar(s[k]));
   setText(m, 'title', s.title); setText(m, 'notes', s.notes);
   setPlain(m, 'transition', s.transition); setPlain(m, 'theme', s.theme);
   const list = (k, items, make, sync) => { if (!items) { if (m.has(k)) m.delete(k); return; } let a = m.get(k); if (!isArr(a)) { a = new Y.Array(); m.set(k, a); } syncList(a, items, make, sync); };
@@ -106,6 +110,13 @@ export function applyJson(doc, d, origin = 'local') {
     let am = r.get('assets'); if (!isMap(am)) { am = new Y.Map(); r.set('assets', am); }
     for (const [k, v] of Object.entries(d.assets || {})) { let a = am.get(k); if (!isMap(a)) { a = new Y.Map(); am.set(k, a); } fillPlain(a, v); }
     for (const k of [...am.keys()]) if (!(d.assets && k in d.assets)) am.delete(k);
+    const want_im = d.imports && Object.keys(d.imports).length ? d.imports : null;
+    if (!want_im) { if (r.has('imports')) r.delete('imports'); }
+    else {
+      let im = r.get('imports'); if (!isMap(im)) { im = new Y.Map(); r.set('imports', im); }
+      for (const [k, v] of Object.entries(want_im)) { let e = im.get(k); if (!isMap(e)) { e = new Y.Map(); im.set(k, e); } fillPlain(e, v); }
+      for (const k of [...im.keys()]) if (!(k in want_im)) im.delete(k);
+    }
     let sl = r.get('slides'); if (!isArr(sl)) { sl = new Y.Array(); r.set('slides', sl); }
     const want = d.slides.map((x) => x.id);
     const have = sl.toArray().map((m) => (isMap(m) ? m.get('id') : undefined));
@@ -149,12 +160,15 @@ const RECT = { x: num, y: num, w: num, h: num };
 const LIST = (what, item, max) => (v) => { if (!isArr(v) || v.length > max) throw bad(`${what} is malformed or too long`); for (const x of v.toArray()) if (!item(x)) throw bad(`${what}: bad item`); return true; };
 const SLIDE = {
   id: (v) => typeof v === 'string' && ID.test(v), type: s(20), asset: s(40), align: s(8), size: s(4),
+  lo: (v) => v === true, src: (v) => typeof v === 'string' && HASH.test(v), page: (v) => Number.isInteger(v) && v >= 1 && v <= MAX_PDF_PAGES,
   title: t(140), notes: t(5000), transition: sub({ effect: s(20), duration: num, direction: s(2) }, 'transition'), theme: sub(THEME, 'slide theme'),
   lines: LIST('lines', (x) => isText(x) && x.length <= 200, MAXLIST.lines),
   hotspots: LIST('hotspots', (x) => { strictMap(x, { x: num, y: num, w: num, h: num, url: s(2000) }, 'hotspot'); return true; }, MAXLIST.hotspots),
   steps: LIST('steps', (x) => { strictMap(x, { kind: s(24), rect: sub(RECT, 'rect'), label: t(80) }, 'step'); return true; }, MAXLIST.steps),
 };
 const ASSET = { w: num, h: num, type: s(20), size: num };
+/* one import record: the page count and the canonical list of pages that are in the deck (see player/pages.js); both are required */
+const IMPORT = { pages: (v) => Number.isInteger(v) && v >= 1 && v <= MAX_PDF_PAGES, done: (v) => typeof v === 'string' && v.length <= RANGES_MAX && parseRanges(v) !== null };
 
 /* ---- raw structure: what the visible API does not show ----
    Y.Map.get(), Y.Text.toString() and Y.Array.toArray() only show part of what a document stores. A client can also put list items
@@ -196,6 +210,11 @@ export function checkShape(doc) {
   strictMap(r, {
     title: t(120), theme: sub(THEME, 'theme'), og: s(40),
     assets: (v) => { if (!isMap(v) || v.size > MAXLIST.assets) throw bad('assets malformed'); for (const [k, a] of v.entries()) { if (!ID.test(k)) throw bad('bad asset id'); strictMap(a, ASSET, 'asset'); } return true; },
+    imports: (v) => {
+      if (!isMap(v) || v.size > MAX_IMPORTS) throw bad('imports malformed');
+      for (const [k, e] of v.entries()) { if (!HASH.test(k)) throw bad('bad import id'); strictMap(e, IMPORT, 'import'); if (!e.has('pages') || !e.has('done') || !cleanImport({ pages: e.get('pages'), done: e.get('done') })) throw bad('import: bad pages'); }
+      return true;
+    },
     slides: LIST('slides', (m) => { strictMap(m, SLIDE, 'slide'); return true; }, MAXLIST.slides),
   }, 'deck');
 }

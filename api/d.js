@@ -27,9 +27,11 @@ const page = (res, code, title, msg, extra = '') => {
 /* the same page for "no such deck" and "not yours": nothing here depends on whether the deck exists */
 function needAccess(res, id, user) {
   const next = encodeURIComponent('/d/' + id);
-  const extra = user
-    ? `<p class="m">You are signed in as ${esc(mask(user.email))}.</p><p><button class="btn primary" type="button" id="switch" data-next="${esc('/d/' + id)}">Sign in with a different email</button></p><script src="/js/needaccess.js"></script>`
-    : `<p><a class="btn primary" href="/?signin=1&amp;next=${next}">Sign in</a></p>`;
+  if (user) {   // signed in: the same words whether the deck was never shared, was unshared, or does not exist; never a sign-in prompt
+    const extra = `<p class="m">You are signed in as ${esc(mask(user.email))}.</p><p><a class="btn primary" href="/" id="go-decks">Go to your decks</a> <button class="btn" type="button" id="switch" data-next="${esc('/d/' + id)}">Use a different email</button></p><script src="/js/needaccess.js"></script>`;
+    return page(res, 404, "You don't have access to this deck", 'Ask the owner to share it with you.', extra);
+  }
+  const extra = `<p><a class="btn primary" href="/?signin=1&amp;next=${next}">Sign in</a></p>`;
   return page(res, 404, 'You need access', 'Ask the owner to share this deck with you, or sign in with the email address they used. If the link is wrong or the deck was deleted, this page looks the same.', extra);
 }
 

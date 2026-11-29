@@ -12,7 +12,11 @@
    runs at its normal pace, so sync never depends on the stream. Updates still leave only through the POST above.
    The extra hooks: onRemote(by), onConn(state), onPeers(list); live() and undo (a Y.UndoManager of this person's own edits only).
    openDeckSync(id, { onRemote(), onStatus(state, detail), uploadAssets() }) -> { doc, ready, local(json), flush(), dirty(), destroy() }
-   states: 'saved' | 'saving' | 'offline' | 'error' | 'gone' */
+   states: 'saved' | 'saving' | 'offline' | 'trouble' | 'error' | 'gone'
+     offline  the request never reached the server (no network): "Offline, changes will sync"
+     trouble  the server answered with a 5xx (or an image upload failed that way): "Couldn't save to your account, retrying", with the
+              status as the detail; retried with exponential backoff (2 s doubling to 60 s) and at once when the tab regains focus
+     error    the server refused the change (a 4xx other than the retryable ones): detail = its own message; it is not retried */
 import { Y, IndexeddbPersistence, applyJson, docToJson } from '/vendor/yjs/doc.js';
 import { cleanDeck } from '../player/schema.js';
 import { POLL, nextDelay, LIVE_POLL } from './pace.js';
@@ -28,7 +32,7 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export function openDeckSync(id, { onRemote, onBeforeRemote, onStatus, onConn, onPeers, uploadAssets } = {}) {
   const doc = new Y.Doc(), shadow = new Y.Doc();
   const idb = new IndexeddbPersistence('decks-y:' + id, doc);
-  let seq = 0, live = null, lastBy = null, lastPush = 0, synced = false, pushing = false, again = false, timer = 0, pollT = 0, delay = POLL.min, destroyed = false, blocked = '', state = 'saving', fresh = false, forceUpload = false, started = false;
+  let backoff = 0, retryT = 0, seq = 0, live = null, lastBy = null, lastPush = 0, synced = false, pushing = false, again = false, timer = 0, pollT = 0, delay = POLL.min, destroyed = false, blocked = '', state = 'saving', fresh = false, forceUpload = false, started = false;
   const set = (s, detail) => {
     if (state === 'gone') return;   // the end: nothing more is polled, pushed or reported (a second 'gone' would only repeat the goodbye)
     if (state !== s || detail) {
@@ -62,10 +66,17 @@ export function openDeckSync(id, { onRemote, onBeforeRemote, onStatus, onConn, o
     wake();
   });
 
+  /* the server (not the network) is failing: say so, and try again with a growing wait (a pending change is never dropped) */
+  function trouble(detail) {
+    set('trouble', detail);
+    backoff = Math.min(60000, (backoff || 1000) * 2);
+    clearTimeout(retryT); retryT = setTimeout(() => { retryT = 0; if (!destroyed && !blocked) push(); }, backoff);
+  }
   async function pull() {
     let r;
     try { r = await api(`updates?since=${seq}`); } catch { set('offline'); return false; }
     if (r.status === 404 || r.status === 401 || r.status === 403) { gone(r.status); return false; }
+    if (r.status >= 500) { trouble(`HTTP ${r.status}`); return false; }
     if (!r.ok) { set('offline'); return false; }
     const j = await r.json();
     if (j.update) {
@@ -102,14 +113,24 @@ export function openDeckSync(id, { onRemote, onBeforeRemote, onStatus, onConn, o
         if (!hasPending()) { set('saved'); return; }
         const diff = pending();
         set('saving');
-        if (uploadAssets) { try { await uploadAssets(forceUpload); forceUpload = false; } catch { set('offline'); return; } }
+        if (uploadAssets) {
+          try { await uploadAssets(forceUpload); forceUpload = false; }
+          catch (e) {
+            if (e?.status >= 500) { trouble(`HTTP ${e.status} while uploading an image`); return; }
+            if (e?.status === 429) { trouble('HTTP 429 (too many requests)'); return; }
+            if (e?.status >= 400 && e.status !== 401 && e.status !== 404) { blocked = e.message || `Rejected (${e.status})`; set('error', blocked); return; }
+            if (e?.status === 401 || e?.status === 404) { gone(e.status); return; }
+            set('offline'); return;   // no status: the request never got an answer
+          }
+        }
         let r;
         try { r = await api('updates', { method: 'POST', body: diff }); } catch { set('offline'); return; }
-        if (r.ok) { Y.applyUpdate(shadow, diff, 'remote'); continue; }   // loop: anything typed while it was in flight goes next
+        if (r.ok) { Y.applyUpdate(shadow, diff, 'remote'); backoff = 0; clearTimeout(retryT); retryT = 0; continue; }   // loop: anything typed while it was in flight goes next
         const msg = (await r.json().catch(() => ({}))).error || '';
         if (r.status === 409 && msg === 'asset missing') { forceUpload = true; await new Promise((res) => setTimeout(res, 400)); continue; }   // the image upload is still on its way (or the server's copy was cleaned up: send it again)
         if (r.status === 409 || r.status === 429) { await pull(); await new Promise((res) => setTimeout(res, 300 + attempt * 400)); continue; }   // somebody else wrote in between: re-read, then send again
         if (r.status === 404 || r.status === 401) { gone(r.status); return; }
+        if (r.status >= 500) { trouble(`HTTP ${r.status}`); return; }
         blocked = msg || `Rejected (${r.status})`; set('error', blocked); return;
       }
       set('saving');   // still busy: the poll will try again
@@ -126,7 +147,7 @@ export function openDeckSync(id, { onRemote, onBeforeRemote, onStatus, onConn, o
     const ok = await pull();
     if (ok && hasPending()) { await push(); return true; }
     if (!ok) return false;
-    if (state === 'offline' || state === 'saving') { if (!hasPending() && synced) set('saved'); }
+    if (state === 'offline' || state === 'saving' || (state === 'trouble' && !hasPending())) { if (!hasPending() && synced) set('saved'); }
     return seq !== before || hadPending;
   }
   function schedule() {
@@ -146,7 +167,8 @@ export function openDeckSync(id, { onRemote, onBeforeRemote, onStatus, onConn, o
   const onVisible = () => { if (document.hidden) clearTimeout(pollT); else { delay = POLL.min; tick().finally(schedule); } };
   const onOnline = () => { blocked = blocked && state === 'error' ? blocked : ''; push(); wake(); tick(); };
   const onOffline = () => set('offline');
-  document.addEventListener('visibilitychange', onVisible); addEventListener('online', onOnline); addEventListener('offline', onOffline);
+  const onFocus = () => { if (!destroyed && !blocked && (state === 'trouble' || state === 'offline')) { backoff = 0; push(); } };   // back in the tab: try again now
+  document.addEventListener('visibilitychange', onVisible); addEventListener('online', onOnline); addEventListener('offline', onOffline); addEventListener('focus', onFocus);
 
   const ready = (async () => {
     await idb.whenSynced;
@@ -170,7 +192,7 @@ export function openDeckSync(id, { onRemote, onBeforeRemote, onStatus, onConn, o
     retry() { blocked = ''; return push(); },
     live: () => live, undo: um,
     conn: () => live?.state() || 'off',
-    destroy() { destroyed = true; try { live?.close(); } catch {} try { um.destroy(); } catch {} clearTimeout(timer); clearTimeout(pollT); document.removeEventListener('visibilitychange', onVisible); removeEventListener('online', onOnline); removeEventListener('offline', onOffline); try { idb.destroy(); } catch {} },
+    destroy() { destroyed = true; try { live?.close(); } catch {} try { um.destroy(); } catch {} clearTimeout(timer); clearTimeout(pollT); clearTimeout(retryT); removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVisible); removeEventListener('online', onOnline); removeEventListener('offline', onOffline); try { idb.destroy(); } catch {} },
     clearLocal: () => idb.clearData(),
     isFresh: () => fresh,
   };

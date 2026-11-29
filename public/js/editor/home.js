@@ -3,6 +3,7 @@
 import { el, api, account, avatar } from './account.js';
 import { illo } from './illo.js';
 import { openMenu } from './menu.js';
+import { confirmDialog } from '../ui/confirm.js';
 import { FONT_NAMES } from '../player/schema.js';
 
 const PEOPLE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5.2a3 3 0 0 1 0 5.6M18 14c2 .6 3 2.2 3 5"/></svg>';
@@ -34,8 +35,11 @@ export function initHome({ root, go, onNew, onImport, onShare, toast }) {
   const grid = el('ul', { class: 'dgrid', id: 'dgrid', 'aria-live': 'polite' });
   const search = el('input', { type: 'search', id: 'dsearch', class: 'dsearch', placeholder: 'Search decks', 'aria-label': 'Search decks', autocomplete: 'off', oninput: (e) => { q = e.target.value.trim().toLowerCase(); paint(); } });
   const tabs = ['mine', 'shared'].map((k) => el('button', { type: 'button', role: 'tab', id: 'tab-' + k, class: 'tab', 'aria-selected': String(k === tab), text: k === 'mine' ? 'My decks' : 'Shared with me', onclick: () => select(k) }));
-  const newBtn = el('button', { class: 'btn primary', type: 'button', id: 'home-new', text: 'New deck', onclick: () => onNew() });
-  const impBtn = el('button', { class: 'btn', type: 'button', id: 'home-import', text: 'Import PDF', onclick: () => onImport() });
+  const canOwn = () => account.owner !== false;
+  /* an account that can open shared decks but not own any yet: a calm notice, never a sign-in prompt */
+  const earlyAccess = () => confirmDialog({ title: 'Creating decks is in early access', message: 'You can open and present decks that are shared with you. If you need your own, ask the owner of Decks for early access.', confirm: 'OK', cancel: null, danger: false });
+  const newBtn = el('button', { class: 'btn primary', type: 'button', id: 'home-new', text: 'New deck', onclick: () => (canOwn() ? onNew() : earlyAccess()) });
+  const impBtn = el('button', { class: 'btn', type: 'button', id: 'home-import', text: 'Import PDF', onclick: () => (canOwn() ? onImport() : earlyAccess()) });
   const head = el('div', { class: 'home-head' }, el('h1', { id: 'home-h', text: 'Your decks' }), el('div', { class: 'home-acts' }, impBtn, newBtn));
   const bar = el('div', { class: 'home-bar' }, el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Decks' }, ...tabs), search);
   root.replaceChildren(el('div', { class: 'home-in' }, head, bar, grid));
@@ -70,7 +74,7 @@ export function initHome({ root, go, onNew, onImport, onShare, toast }) {
       { label: 'Share…', onSelect: () => onShare(d) },
       { label: 'Copy link', onSelect: async () => { try { await navigator.clipboard.writeText(`${location.origin}/d/${d.id}`); toast?.(d.general === 'link_view' ? 'Link copied' : 'Link copied. It works for people who have access.'); } catch { toast?.('Could not copy the link.'); } } },
       ...(own ? ['sep', { label: 'Delete', danger: true, onSelect: async () => {
-        if (!confirm(`Delete "${d.title}"? It disappears for everyone it was shared with.`)) return;
+        if (!(await confirmDialog({ title: `Delete “${d.title}”?`, message: 'It disappears for everyone it was shared with.', confirm: 'Delete deck' }))) return;
         try { await api('DELETE', `/api/decks/${d.id}`); rows.mine = rows.mine.filter((x) => x.id !== d.id); paint(); toast?.('Deck deleted'); } catch { toast?.('Could not delete the deck.'); }
       } }] : []),
     ], { label: d.title });
@@ -82,9 +86,9 @@ export function initHome({ root, go, onNew, onImport, onShare, toast }) {
     const shown = q ? list.filter((d) => d.title.toLowerCase().includes(q) || (d.owner || '').toLowerCase().includes(q)) : list;
     if (!shown.length) {
       const none = el('li', { class: 'dempty', id: 'dempty' }, illo('empty-decks', 220, 143),
-        el('p', { class: 'dempty-h', text: q ? 'No decks match that search.' : tab === 'mine' ? 'No decks yet' : 'Nothing has been shared with you yet' }),
-        el('p', { class: 'muted', text: q ? 'Try a different word.' : tab === 'mine' ? 'Import the PDF of a presentation you already have, or start from a blank statement slide.' : 'When someone shares a deck with this email address, it shows up here.' }),
-        !q && tab === 'mine' ? el('p', { class: 'drop-actions' }, el('button', { class: 'btn primary', type: 'button', text: 'Import a PDF', onclick: () => onImport() }), el('button', { class: 'btn', type: 'button', text: 'New deck', onclick: () => onNew() })) : null);
+        el('p', { class: 'dempty-h', text: q ? 'No decks match that search.' : tab === 'mine' ? (canOwn() ? 'No decks yet' : 'Nothing shared with you yet') : 'Nothing has been shared with you yet' }),
+        el('p', { class: 'muted', text: q ? 'Try a different word.' : tab === 'mine' ? (canOwn() ? 'Import the PDF of a presentation you already have, or start from a blank statement slide.' : 'Creating decks is in early access. When someone shares a deck with this email address, it shows up under Shared with me.') : 'When someone shares a deck with this email address, it shows up here.' }),
+        !q && tab === 'mine' && canOwn() ? el('p', { class: 'drop-actions' }, el('button', { class: 'btn primary', type: 'button', text: 'Import a PDF', onclick: () => onImport() }), el('button', { class: 'btn', type: 'button', text: 'New deck', onclick: () => onNew() })) : null);
       grid.replaceChildren(none); return;
     }
     grid.replaceChildren(...shown.map(card));

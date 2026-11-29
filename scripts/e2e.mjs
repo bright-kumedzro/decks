@@ -9,6 +9,7 @@ import { startDev } from './dev.mjs';
 import { themeSuite } from './e2e-theme.mjs';
 import { cloudSuite } from './e2e-cloud.mjs';
 import { liveSuite } from './e2e-live.mjs';
+import { batchSuite } from './e2e-batch.mjs';
 import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,7 +26,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ok  ', m); } else { fail+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = async (page, name) => { await page.screenshot({ path: resolve(SHOTS, name + '.png') }); console.log('  shot', name); };
 
-const PORT = 3111, URL0 = `http://localhost:${PORT}`;
+const PORT = +process.env.E2E_PORT || 3111, URL0 = `http://localhost:${PORT}`;
 const dev = await startDev({ port: PORT, quiet: true, env: { ALLOWED_OWNERS: 'bright@example.com' } });
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', protocolTimeout: 240000,
@@ -47,7 +48,10 @@ const ready = (page) => page.waitForFunction(() => document.documentElement.data
 async function importPdf(page, file) {
   const input = await page.$('#file');
   await input.uploadFile(file);
-  await page.waitForFunction(() => !document.getElementById('dlg-import').open && window.__editor.deck.slides.length > 0, { timeout: 120000 });
+  await page.waitForFunction(() => document.getElementById('dlg-pages').open, { timeout: 60000 });   // "Import pages": the default is all of them
+  await page.click('#pg-go');
+  await page.waitForFunction(() => !document.getElementById('dlg-import').open && !document.getElementById('dlg-pages').open && window.__editor.deck.slides.length > 0, { timeout: 120000 });
+  await page.waitForFunction(() => !window.__editor.upgrading() && window.__editor.lowres() === 0, { timeout: 120000 });   // the background upgrade to full size is part of an import
   await sleep(500);
 }
 /* helpers for the new editor chrome */
@@ -401,6 +405,9 @@ try {
 
   /* ---------------- live co-editing ---------------- */
   if (want('live') || !only) await liveSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
+
+  /* ---------------- batch: resilient import, apply to all, multi-select, confirm ---------------- */
+  if (want('batch') || !only) await batchSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, PDF, root });
 
   /* ---------------- editor chrome, focus kinds, transitions, phone, viewer ---------------- */
   if (want('ui') || !only) {

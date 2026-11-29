@@ -85,6 +85,15 @@ How it fits together:
 - *Fallback:* where the socket cannot open (a blocking proxy, no `DATABASE_URL_UNPOOLED`, a platform without WebSockets) nothing changes: the editor polls (`GET .../updates?since=N`: every 2 s after a change, backing off to every 15 s, not while the tab is hidden). While the stream is up the poll slows to a 45 s safety net.
 - *Local development and tests:* `npm run dev` runs the socket in the dev server with an in-memory pub/sub (PGlite cannot LISTEN across callers); `scripts/test-live.mjs` also drives the real `LISTEN`/`NOTIFY` code with a PGlite-backed client. The Neon WebSocket client itself needs a real direct Neon URL to exercise.
 
+## PDF import, bulk edits (batch 3)
+
+- **Import** (`js/editor/pdf.js`, `app.js`): choose *All pages* or a range (`32-70`, `1-5, 9`; validated, `js/player/pages.js`). Pages render at 2560x1440 (1920 on small devices), WebP q0.8 or JPEG q0.82, whichever the browser encodes faster. The import is *progressive*: every page is first drawn at 960 px so the deck is usable in seconds (slides carry `lo`, `src`, `page`), then each page is upgraded to full size in the background (one Yjs transaction per slide, the preview asset leaves the deck so it never counts twice against the quota; the daily cleanup deletes the orphaned preview blobs). Up to two PDF.js workers render in parallel (one on phones, low memory or very large files); uploads start as each slide is ready (4 at a time, previews first). A slow page is retried once at 1920 with a longer budget (budgets adapt to the median of the pages so far), and a page that still fails becomes a placeholder slide (`type: pending`) that can be retried from the slide. A PDF's SHA-256, page count and imported pages are recorded in the deck (`imports`), so importing the same file again offers *Continue from page N*, *Import all again* or *Choose pages*.
+- **Apply to all** (transition panel) and **multi-select** (Shift/Ctrl-click, Ctrl+A, Esc, Shift+arrows, long-press on phones) are single Yjs transactions with a prominent Undo that reverts only your own change (`js/editor/bulk.js`, `undoable()` in `app.js`).
+- **Confirmations** use one styled dialog (`js/ui/confirm.js`); there is no native `alert`, `confirm` or `prompt` anywhere (a test checks).
+- **Sync states**: network failure = "Offline"; a 5xx = "Couldn't save to your account, retrying" with Details and exponential backoff; a 4xx = the server's own message.
+- **Same account in two windows** shows as "You · other window" (dashed, not counted as a person).
+- Tests: `node scripts/test-batch.mjs` (unit), `node scripts/e2e.mjs batch` (Chrome), `node scripts/e2e-owner-pdf.mjs` (local only, a real 75-page PDF; skipped when the file is missing).
+
 ## Deck format
 
 See the header of `public/js/player/schema.js`. Slide types today: `image`, `statement`. Unknown types are kept and skipped by the player, so `poll`, `qa`, `quiz`, `reactions`, `layout:*` can be added later.

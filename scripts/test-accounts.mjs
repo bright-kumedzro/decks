@@ -38,6 +38,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PORT = 3112, URL0 = `http://localhost:${PORT}`;
 const dev = await startDev({ port: PORT, quiet: true, env: { ALLOWED_OWNERS: 'owner@example.com,other@example.com', OWNER_KEY: 'owner-key-owner-key-owner-key-1234' } });
 import { db } from '../lib/db.js';
+import { privateFromSdk, __setPrivate } from '../lib/blob.js';
 const sql = dev.sql; await db();
 const J = { 'Content-Type': 'application/json', Origin: URL0 };
 const reset = () => sql`DELETE FROM rate_limits`;
@@ -211,10 +212,10 @@ try {
     const four = await get(other, `/api/decks/${id}`), none = await get(other, `/api/decks/AAAAAAAAAAAAAAAA`);
     ok(four.status === 404 && none.status === 404 && JSON.stringify(await four.json()) === JSON.stringify(await none.json()), 'a deck you cannot see answers exactly like one that does not exist');
     const p1 = await (await get(other, `/d/${id}`)).text(), p2 = await (await get(other, `/d/AAAAAAAAAAAAAAAA`)).text();
-    ok(p1.split(id).join('X') === p2.split('AAAAAAAAAAAAAAAA').join('X') && /You need access/.test(p1) && !/Test deck/.test(p1) && !/api\/a\//.test(p1), 'the "You need access" page is the same for a private and a missing deck, with no title and no cover');
+    ok(p1.split(id).join('X') === p2.split('AAAAAAAAAAAAAAAA').join('X') && /have access to this deck/.test(p1) && /Ask the owner to share it with you\./.test(p1) && !/Test deck/.test(p1) && !/api\/a\//.test(p1), 'the signed-in no-access page is the same for a private and a missing deck, with no title and no cover');
     const anon = await (await get(null, `/d/${id}`)).text();
     ok(/href="\/\?signin=1&amp;next=%2Fd%2F/.test(anon) && />Sign in</.test(anon), 'anonymous visitors get a Sign in button that returns them to the deck');
-    ok(/Sign in with a different email/.test(p1) && /id="switch"/.test(p1), 'a signed-in stranger gets "Sign in with a different email"');
+    ok(/Use a different email/.test(p1) && /id="switch"/.test(p1) && />Go to your decks</.test(p1) && /href="\/" id="go-decks"/.test(p1) && !/signin=1/.test(p1), 'a signed-in stranger gets "Go to your decks" and "Use a different email", never a sign-in prompt');
     const list = await (await get(other, '/api/decks')).json();
     ok(!list.decks.some((d) => d.id === id), 'a stranger never sees it in their list');
     const shared = await (await get(vw, '/api/decks?scope=shared')).json();
@@ -254,9 +255,13 @@ try {
     ok((await get(vv, `/d/${id}`)).status === 200, 'before removal the viewer can open it');
     ok((await call(owner, 'DELETE', `/api/decks/${id}/members/vv%40example.com`)).status === 200, 'owner removes them');
     ok((await get(vv, `/d/${id}`)).status === 404 && (await get(vv, `/api/a/${id}/${AID}.webp`)).status === 404 && [401, 404].includes((await call(vv, 'GET', `/api/decks/${id}`)).status), 'their open session is locked out immediately (page, image, API)');
-    ok((await get(vv, '/api/auth/me').then((r) => r.json())).email === null || true, 'an invitee with no invites left has no session value (checked next)');
     const vvLeft = await (await get(vv, '/api/auth/me')).json();
-    ok(vvLeft.email === null, 'an invitee who is not on the allow list and has no invite left is signed out');
+    ok(vvLeft.email === 'vv@example.com' && vvLeft.owner === false, 'an invitee whose last invite was removed STAYS signed in (the allow-list gates starting a sign-in and owner powers, not a verified session)');
+    ok((await call(vv, 'POST', '/api/decks', {})).status === 403 && /cannot create its own yet/.test((await (await call(vv, 'POST', '/api/decks', {})).json()).error), 'but cannot create decks: 403 with the early-access message');
+    ok((await call(vv, 'GET', '/api/decks')).status === 200 && (await (await get(vv, '/api/decks')).json()).decks.length === 0, 'the home list is simply empty');
+    ok((await get(vv, `/d/${id}`)).status === 404, 'and the deck looks the same as one that never existed');
+    ok((await call(owner, 'POST', `/api/decks/${id}/members`, { emails: ['vv@example.com'], role: 'view', notify: false })).status === 200 && (await get(vv, `/d/${id}`)).status === 200, 're-invited, they regain access without signing in again');
+    ok((await call(owner, 'DELETE', `/api/decks/${id}/members/vv%40example.com`)).status === 200, 'removed again for the checks below');
     ok((await call(owner, 'DELETE', `/api/decks/${id}/members/vv%40example.com`)).status === 404, 'removing twice is a 404');
   }
 
@@ -279,6 +284,22 @@ try {
     await bad('an image that was never uploaded', (x) => applyJson(x.doc, { ...deckJson(), assets: { ...deckJson().assets, [AID2]: { w: 8, h: 8, type: 'image/png', size: 10 } }, slides: [...deckJson().slides, { id: 'sx', type: 'image', asset: AID2, hotspots: [], transition: { effect: 'fade', duration: 1000 }, steps: [] }] }), 409);
     await bad('an asset id that is not a content hash', (x) => applyJson(x.doc, { ...deckJson(), assets: { notahash: { w: 1, h: 1, type: 'image/webp', size: 1 } }, slides: [{ id: 's0', type: 'statement', lines: ['x'], transition: { effect: 'fade', duration: 1000 }, steps: [] }] }), 400);
     await bad('a hotspot list that is too long', (x) => applyJson(x.doc, { ...deckJson(), slides: [{ ...deckJson().slides[0], hotspots: Array.from({ length: 61 }, () => ({ x: 0, y: 0, w: .1, h: .1, url: 'https://a.com' })) }] }), 400);
+    { // PDF import metadata: strict shape, hostile values refused, the real thing accepted
+      const H = 'a'.repeat(64), imp = (o) => (x) => { const d = x.doc.getMap('deck'); const m = new Y.Map(); d.set('imports', m); const e = new Y.Map(); m.set(H, e); for (const [k, v] of Object.entries(o)) e.set(k, v); };
+      await bad('import record with an unknown field', imp({ pages: 5, done: '1-2', name: 'secret.pdf' }), 400);
+      await bad('import record with pages as a string', imp({ pages: '5', done: '1-2' }), 400);
+      await bad('import record with a huge page count', imp({ pages: 1e9, done: '1-2' }), 400);
+      await bad('import record whose done list is not canonical', imp({ pages: 9, done: '3,1-2' }), 400);
+      await bad('import record whose done list is markup', imp({ pages: 9, done: '<img src=x>' }), 400);
+      await bad('import record whose done list passes the page count', imp({ pages: 3, done: '1-9' }), 400);
+      await bad('import record missing done', imp({ pages: 3 }), 400);
+      await bad('import record with a bad hash key', (x) => { const m = new Y.Map(); x.doc.getMap('deck').set('imports', m); const e = new Y.Map(); e.set('pages', 3); e.set('done', '1'); m.set('not-a-hash', e); }, 400);
+      await bad('imports as a plain string', (x) => x.doc.getMap('deck').set('imports', 'x'), 400);
+      await bad('nine import records', (x) => { const m = new Y.Map(); x.doc.getMap('deck').set('imports', m); for (let i = 0; i < 9; i++) { const e = new Y.Map(); e.set('pages', 3); e.set('done', '1'); m.set(String(i).repeat(64), e); } }, 400);
+      await bad('a placeholder slide with a bad source hash', (x) => { const sl = x.doc.getMap('deck').get('slides').get(0); sl.set('type', 'pending'); sl.set('src', 'zz'); sl.set('page', 3); }, 400);
+      await bad('a placeholder slide with page 0', (x) => { const sl = x.doc.getMap('deck').get('slides').get(0); sl.set('type', 'pending'); sl.set('src', H); sl.set('page', 0); }, 400);
+      await bad('an ordinary slide carrying import fields', (x) => { const sl = x.doc.getMap('deck').get('slides').get(0); sl.set('src', H); sl.set('page', 2); }, 400);
+    }
     {   // history the server does not have
       const x = fresh(); applyJson(x.doc, { ...deckJson(), title: 'step 1' }); const u1 = x.update(); x.sent(); applyJson(x.doc, { ...deckJson(), title: 'step 2' });
       const r = await call(owner, 'POST', `/api/decks/${id}/updates`, x.update());
@@ -295,6 +316,17 @@ try {
       let status = 0; const x = fresh();
       for (let i = 0; i < 40 && status < 400; i++) { const t = x.doc.getMap('deck').get('slides').get(1).get('lines').get(0); t.insert(0, 'y'.repeat(190)); t.delete(0, 190 ); const u = x.update(); x.sent(); status = (await call(owner, 'POST', `/api/decks/${id}/updates`, u)).status; }
       ok(status < 400, 'churn that nets out to nothing is fine and stays small (compaction)');
+    }
+    {   // the real thing: a record and a placeholder slide are accepted, and a deck without any import fields still works
+      const H = 'b'.repeat(64), x = fresh(); const cur = docToJson(x.doc);
+      applyJson(x.doc, { ...cur, imports: { [H]: { pages: 75, done: '1-31,40' } }, slides: [...cur.slides, { id: 'pend1', type: 'pending', src: H, page: 32, transition: { effect: 'fade', duration: 1000 }, steps: [] }] });
+      const r = await call(owner, 'POST', `/api/decks/${id}/updates`, x.update());
+      ok(r.status === 200, `import metadata and a placeholder slide are accepted (${r.status})`);
+      x.sent();
+      const stt = await (await get(owner, `/api/decks/${id}/updates?since=0`)).json(); const dd = new Y.Doc(); Y.applyUpdate(dd, Buffer.from(stt.update, 'base64')); const j = docToJson(dd);
+      ok(j.imports?.[H]?.done === '1-31,40' && j.slides.at(-1).page === 32 && j.slides.at(-1).src === H, 'and read back exactly');
+      const c2 = docToJson(x.doc); applyJson(x.doc, { ...c2, imports: undefined, slides: c2.slides.filter((s) => s.id !== 'pend1') });
+      ok((await call(owner, 'POST', `/api/decks/${id}/updates`, x.update())).status === 200 && !('imports' in docToJson(x.doc)), 'removing them again is fine (an old deck shape without the fields)');
     }
     const t = await (await call(owner, 'GET', `/api/decks/${id}`)).json();
     ok(t.title === 'step 1' && (await sql`SELECT title, slide_count FROM decks WHERE id = ${id}`)[0].slide_count === 2, 'the deck row follows the document (title, slide count)');
@@ -332,6 +364,17 @@ try {
   {
     const { id } = await makeDeck(owner);
     ok((await putImg(owner, id)).status === 200 && (await putImg(owner, id)).status === 200 && dev.priv.files.size >= 1 && [...dev.priv.files.keys()].filter((k) => k === `decks/${id}/a/${AID}.webp`).length === 1, 'the same bytes uploaded twice are stored once, under their content hash');
+    {   // regression: the real SDK reports a missing blob as BlobNotFoundError ("The requested blob does not exist"); that means "not there yet", never a 502
+      const kept = new Map(), notFound = () => Object.assign(new Error('Vercel Blob: The requested blob does not exist'), { name: 'BlobNotFoundError' });
+      const sdk = async () => ({ head: async (p) => { if (!kept.has(p)) throw notFound(); return {}; }, get: async (p) => { if (!kept.has(p)) throw notFound(); return null; }, put: async (p, b) => { if (kept.has(p)) throw new Error('This blob already exists'); kept.set(p, b); return {}; }, list: async () => ({ blobs: [], hasMore: false }), del: async () => {} });
+      const real = privateFromSdk(sdk, 'store_x'), was = dev.priv;
+      ok(await real.has('a/b.webp') === false && await real.read('a/b.webp') === null, 'a store whose head()/get() throw BlobNotFoundError reports "missing", not an error');
+      __setPrivate(real);
+      const { id: nid } = await makeDeck(owner);
+      const r1 = await putImg(owner, nid), r2 = await putImg(owner, nid);
+      __setPrivate(was);
+      ok(r1.status === 200 && r2.status === 200 && kept.size === 1, `an asset PUT succeeds against such a store (no 502): ${r1.status}, ${r2.status}`);
+    }
     ok(dev.store.files.size === 0 || ![...dev.store.files.keys()].some((k) => k.includes('/a/')), 'images never go to the public store');
     ok((await call(owner, 'PUT', `/api/decks/${id}/assets/${AID}`, WEBP(41, 30))).status === 400, 'bytes that do not match the hash are refused');
     ok((await call(owner, 'PUT', `/api/decks/${id}/assets/${sha(Buffer.from('<svg onload=1>'))}`, Buffer.from('<svg onload=1>'))).status === 415, 'non-images are refused');
@@ -427,7 +470,7 @@ try {
       ok(t && (await get(t, '/api/auth/me').then((r) => r.json())).email === 'someone-else@example.com', 'a newly allowed address can sign in');
     });
     const o3 = await login('owner@example.com');
-    await env({ ALLOWED_OWNERS: 'x@example.com' }, async () => ok((await get(o3, '/api/auth/me').then((r) => r.json())).email === null, 'removing an address from ALLOWED_OWNERS ends its sessions at once'));
+    await env({ ALLOWED_OWNERS: 'x@example.com' }, async () => { const me = await get(o3, '/api/auth/me').then((r) => r.json()); ok(me.email === 'owner@example.com' && me.owner === false, 'removing an address from ALLOWED_OWNERS keeps its verified session but ends its owner powers'); ok((await call(o3, 'POST', '/api/decks', {})).status === 403, '...it can no longer create decks'); });
     await env({ ALLOWED_OWNERS: '' }, async () => { const r = await fetch(`${URL0}/api/auth/request`, { method: 'POST', headers: J, body: JSON.stringify({ email: 'owner@example.com' }) }); ok(r.status === 503 && !/ALLOWED|DATABASE|PRIVATE/.test(await r.text()), 'with sign-up closed and no list, the server says only "unavailable" (no setting names)'); });
     await env({ INVITEES_MAY_SIGN_IN: '0' }, async () => ok(!(await login('ed@example.com')), 'INVITEES_MAY_SIGN_IN=0 turns the invitee rule off'));
   }
@@ -668,6 +711,9 @@ try {
     const files = walk('public').filter((f) => /\.(js|html)$/.test(f));
     const selects = files.filter((f) => /<select|createElement\(['"]select['"]\)|\bel\(['"]select['"]/.test(readFileSync(f, 'utf8')));
     ok(selects.length === 0, `no native <select> anywhere in public/ (${selects.join(', ') || 'none'})`);
+    const noComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
+    const dialogs = files.filter((f) => /(^|[^\w.$])(alert|confirm|prompt)\s*\(/.test(noComments(readFileSync(f, 'utf8'))));
+    ok(dialogs.length === 0, `no alert(, confirm( or prompt( anywhere in public/ (${dialogs.join(', ') || 'none'})`);
     ok(!/<select/.test(readFileSync('api/d.js', 'utf8')) && !/<select/.test(readFileSync('lib/emails.js', 'utf8')), 'nor in server-rendered pages');
     const pages = { home: '/', presenter: '/presenter', signin: '/signin', editor: `/e/AAAAAAAAAAAAAAAA`, viewer: '/d/AAAAAAAAAAAAAAAA' };
     for (const [name, p] of Object.entries(pages)) {
