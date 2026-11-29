@@ -84,7 +84,7 @@ export function cleanDeck(d, opts = {}) {
       if (s.theme) out.theme = theme(s.theme);
     } else if (out.type === 'pending') {
       // a PDF page that could not be imported: the slide remembers which file (hash) and page, so it can be retried
-      if (typeof s.src === 'string' && HASH.test(s.src) && Number.isInteger(s.page) && s.page >= 1 && s.page <= MAX_PDF_PAGES) { out.src = s.src; out.page = s.page; }
+      if ((opts.local || opts.cloud) && typeof s.src === 'string' && HASH.test(s.src) && Number.isInteger(s.page) && s.page >= 1 && s.page <= MAX_PDF_PAGES) { out.src = s.src; out.page = s.page; }
       out.steps = [];
     } else out.steps = [];
     return out;

@@ -21,7 +21,9 @@ Editing is never granted by a bare link. The single decision point is `access()`
 `lib/deckroutes.js`, `api/d.js` and `api/a/[id]/[file].js` calls it and answers 404 when it returns null.
 Owner powers (sharing, members, general access, delete, invites, creating decks) additionally need `user.owner` (the address is
 on `ALLOWED_OWNERS`, or `SIGNUP=open`). An owner who was taken off the list but can still sign in (an invite to somebody else's
-deck) keeps read and edit on the decks they made and nothing else: `access()` answers `edit` for them.
+deck: `user.invited`) keeps read and edit on the decks they made and nothing else: `access()` answers `edit` for them.
+With no invite left their session stays valid (the list gates starting a sign-in, not sessions) but `access()` treats them as a
+stranger on their own decks, so de-listing someone stops them editing at once.
 Authorisation is evaluated against the database on every request (no cached grants), so removing a member or switching to
 Restricted takes effect on the next request. The one exception is the edge cache on "Anyone with the link" pages and images:
 `s-maxage=15`. Those responses carry `Vercel-Cache-Tag: deck-<id>`, and restricting, deleting or removing a member from the deck

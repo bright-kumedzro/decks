@@ -10,7 +10,7 @@ export async function liveSuite({ browser, newPage, shot, ok, sleep, ready, dev,
   console.log('live: co-editing, presence, fallback');
   await db();   // the tables (this suite can run on its own)
   const J = { 'Content-Type': 'application/json', Origin: URL0 };
-  const OWNER = 'bright@example.com', AMA = 'ama.burland@example.com', VIEWER = 'view.er@example.com', SAM = 'sam.mensah@example.com';
+  const OWNER = 'bright@example.com', AMA = 'ama.test@example.com', VIEWER = 'view.er@example.com', SAM = 'sam.mensah@example.com';
   const lastMail = (to) => [...dev.mails].reverse().find((m) => m.to === to);
   async function login(email) {
     await dev.sql`DELETE FROM rate_limits`;
@@ -55,13 +55,13 @@ export async function liveSuite({ browser, newPage, shot, ok, sleep, ready, dev,
 
   console.log('  people: avatars, filmstrip, cursors, fields');
   ok(await waitFor(() => po.$$eval('#people .pav', (b) => b.length === 1), 6000) && await po.$eval('#people .pav', (b) => /Ama/.test(b.getAttribute('aria-label')) && b.textContent.includes('A')), 'the owner sees one avatar for the editor, named from the account (Ama)');
-  ok(await po.$eval('#people .pav', (b) => b.getAttribute('aria-label').includes('ama.burland@example.com')) && await po.$eval('#people .pav-tip', (t) => /Ama/.test(t.textContent) && /ama\.burland@example\.com/.test(t.textContent)), 'with the address and slide in the hover and focus tooltip');
+  ok(await po.$eval('#people .pav', (b) => b.getAttribute('aria-label').includes('ama.test@example.com')) && await po.$eval('#people .pav-tip', (t) => /Ama/.test(t.textContent) && /ama\.test@example\.com/.test(t.textContent)), 'with the address and slide in the hover and focus tooltip');
   ok(await pe.$$eval('#people .pav', (b) => b.length === 1), 'and the editor sees the owner (your own avatar is not in the stack)');
   // the editor goes to slide 4: an outline and a tiny avatar on it in the owner's filmstrip
   await pe.evaluate(() => window.__editor.select(3));
   ok(await waitFor(() => po.$eval('#strip .sl[data-sid="s3"]', (li) => li.classList.contains('has-peer') && !!li.querySelector('.sl-peers .mini'))), 'the slide the editor is on gets a coloured outline and a tiny avatar in the owner\'s filmstrip');
   const color = await po.$eval('#strip .sl[data-sid="s3"]', (li) => getComputedStyle(li).getPropertyValue('--pc').trim());
-  ok(color === avatarColor('ama.burland@example.com'), `in the editor's colour from the shared palette (${color})`);
+  ok(color === avatarColor('ama.test@example.com'), `in the editor's colour from the shared palette (${color})`);
   await shot(po, 'L-filmstrip-outline-1440-light');
   // clicking the avatar jumps to that slide
   await po.click('#people .pav'); await sleep(150);

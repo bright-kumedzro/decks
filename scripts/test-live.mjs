@@ -63,8 +63,8 @@ try {
   const owner = await login('owner@example.com');
   // editors, viewers and strangers have to be able to sign in: invite them first, then log in
   const { id } = await makeDeck(owner);
-  await members(owner, id, ['ama.burland@example.com'], 'edit'); await members(owner, id, ['view.er@example.com'], 'view');
-  const ama = await login('ama.burland@example.com'), viewer = await login('view.er@example.com');
+  await members(owner, id, ['ama.test@example.com'], 'edit'); await members(owner, id, ['view.er@example.com'], 'view');
+  const ama = await login('ama.test@example.com'), viewer = await login('view.er@example.com');
   const other = await (async () => { const { id: x } = await makeDeck(owner); await members(owner, x, ['stranger@example.com'], 'edit'); return login('stranger@example.com'); })();
 
   console.log('the handshake decides access before any socket exists');
@@ -81,7 +81,7 @@ try {
   console.log('hello, fan-out and nothing else');
   const A = await open(owner, id), B = await open(ama, id);
   ok(A.hello && B.hello, 'owner and editor each get a hello');
-  ok(B.hello.me.name === 'Ama' && B.hello.me.email === 'ama.burland@example.com' && /^#[0-9a-f]{6}$/.test(B.hello.me.color) && B.hello.me.initial === 'A', 'who you are comes from the account: name, initial and colour');
+  ok(B.hello.me.name === 'Ama' && B.hello.me.email === 'ama.test@example.com' && /^#[0-9a-f]{6}$/.test(B.hello.me.color) && B.hello.me.initial === 'A', 'who you are comes from the account: name, initial and colour');
   await B.wait((m) => m.t === 'p' || (m.t === 'hello' && m.peers.length), 1000);
   ok(A.hello.seq === B.hello.seq && B.hello.seq >= 1, `hello carries the deck's head position (${B.hello.seq})`);
   // a third stream on another deck must hear nothing about this one
@@ -153,7 +153,7 @@ try {
   const viaSnap = new Y.Doc(); for (const m of R.ups().filter((m) => m.n <= lastGot)) apply(viaSnap, m);   // a client that had applied up to lastGot
   for (const m of R3.ups()) apply(viaSnap, m);
   ok(docToJson(viaSnap).title === 'T5', 'applying them on top of an older copy reaches the real state');
-  const cold = await makeDeck(owner); await members(owner, cold.id, ['ama.burland@example.com'], 'edit'); const cc = client(); { const pc = await (await call(owner, 'GET', `/api/decks/${cold.id}/updates?since=0`)).json(); Y.applyUpdate(cc.doc, Buffer.from(pc.update, 'base64')); cc.sv = Y.encodeStateVector(cc.doc); }
+  const cold = await makeDeck(owner); await members(owner, cold.id, ['ama.test@example.com'], 'edit'); const cc = client(); { const pc = await (await call(owner, 'GET', `/api/decks/${cold.id}/updates?since=0`)).json(); Y.applyUpdate(cc.doc, Buffer.from(pc.update, 'base64')); cc.sv = Y.encodeStateVector(cc.doc); }
   for (let i = 0; i < 3; i++) { applyJson(cc.doc, { ...docToJson(cc.doc), title: 'C' + i }); await push(owner, cold.id, cc); }
   await D.compact(cold.id);
   const M = await open(ama, cold.id, { since: 1 }); await sleep(200);
@@ -167,19 +167,19 @@ try {
   console.log('access changes close streams within seconds');
   const T0 = await open(ama, id);
   const t1 = Date.now();
-  await call(owner, 'DELETE', `/api/decks/${id}/members/${encodeURIComponent('ama.burland@example.com')}`);
+  await call(owner, 'DELETE', `/api/decks/${id}/members/${encodeURIComponent('ama.test@example.com')}`);
   for (let i = 0; i < 100 && T0.closed == null; i++) await sleep(30);
   ok(T0.msgs.find((m) => m.t === 'bye')?.why === 'access', 'the goodbye says why: access was removed (an invitee whose last invite went can no longer sign in, but their session was fine)');
   ok(T0.closed === 4003 && T0.msgs.some((m) => m.t === 'bye'), `removing an editor closes their stream with 4003 and a goodbye (${Date.now() - t1} ms)`);
   const again = await open(ama, id); ok([401, 404].includes(again.status) && !again.hello, `and they cannot open a new one (HTTP ${again.status})`);
-  await members(owner, id, ['ama.burland@example.com'], 'edit');
+  await members(owner, id, ['ama.test@example.com'], 'edit');
   const T1 = await open(ama, id); ok(!!T1.hello, 'invited again: a stream opens');
-  await call(owner, 'PATCH', `/api/decks/${id}/members/${encodeURIComponent('ama.burland@example.com')}`, { role: 'view' });
+  await call(owner, 'PATCH', `/api/decks/${id}/members/${encodeURIComponent('ama.test@example.com')}`, { role: 'view' });
   for (let i = 0; i < 100 && T1.closed == null; i++) await sleep(30);
   ok(T1.closed === 4003, 'changing an editor to viewer closes their stream');
-  await call(owner, 'PATCH', `/api/decks/${id}/members/${encodeURIComponent('ama.burland@example.com')}`, { role: 'edit' });
+  await call(owner, 'PATCH', `/api/decks/${id}/members/${encodeURIComponent('ama.test@example.com')}`, { role: 'edit' });
   // a session that ends (sign out) is noticed by the periodic check, without any notification
-  const ama2 = await login('ama.burland@example.com');
+  const ama2 = await login('ama.test@example.com');
   CAPS.reauthMs = 300;
   const T2 = await open(ama2, id); const T2b = await open(ama2, id);
   await call(ama2, 'POST', '/api/auth/logout', {});
@@ -196,8 +196,8 @@ try {
   for (const o of [A, B, C, F]) o.close();
 
   console.log('limits');
-  const lim = await makeDeck(owner); await members(owner, lim.id, ['ama.burland@example.com'], 'edit');
-  const ama3 = await login('ama.burland@example.com');
+  const lim = await makeDeck(owner); await members(owner, lim.id, ['ama.test@example.com'], 'edit');
+  const ama3 = await login('ama.test@example.com');
   const many = []; for (let i = 0; i < CAPS.perUser; i++) many.push(await open(ama3, lim.id));
   const over = await open(ama3, lim.id);
   ok(many.every((m) => m.hello) && over.status === 429, `${CAPS.perUser} streams per user are allowed across all instances; the next is refused (429)`);
@@ -221,13 +221,13 @@ try {
   console.log('review fixes: sign-out, failed handshakes, update budgets, addresses');
   {
     // L3: signing out closes the account's streams at once (the 25 s periodic check is not what does it)
-    const sa = await login('ama.burland@example.com'); const lg = await makeDeck(owner); await members(owner, lg.id, ['ama.burland@example.com'], 'edit');
+    const sa = await login('ama.test@example.com'); const lg = await makeDeck(owner); await members(owner, lg.id, ['ama.test@example.com'], 'edit');
     const S1 = await open(sa, lg.id), S2 = await open(sa, lg.id); const tl = Date.now();
     ok(!!S1.hello && !!S2.hello && CAPS.reauthMs >= 25_000, 'two streams of one session are open (periodic check at its production interval)');
     await call(sa, 'POST', '/api/auth/logout', {});
     for (let i = 0; i < 100 && (S1.closed == null || S2.closed == null); i++) await sleep(20);
     ok(S1.closed === 4003 && S2.closed === 4003 && S1.msgs.find((m) => m.t === 'bye')?.why === 'session' && Date.now() - tl < 2500, `signing out closes the streams within about a second (${Date.now() - tl} ms), saying the session ended`);
-    const sb = await login('ama.burland@example.com'), sc = await login('ama.burland@example.com'); const E1 = await open(sb, lg.id), E2 = await open(sc, lg.id);
+    const sb = await login('ama.test@example.com'), sc = await login('ama.test@example.com'); const E1 = await open(sb, lg.id), E2 = await open(sc, lg.id);
     await call(sb, 'POST', '/api/auth/logout', { everywhere: true });
     for (let i = 0; i < 100 && (E1.closed == null || E2.closed == null); i++) await sleep(20);
     ok(E1.closed === 4003 && E2.closed === 4003, 'sign out of all devices closes the streams of every session at once');
@@ -279,9 +279,9 @@ try {
   const mem = createMemoryPubsub(); __setPubsub(mem); (await dev.hub()).closeAll();
   const hubA = createHub({ getPubsub: async () => mem }), hubB = createHub({ getPubsub: async () => mem });
   const fakeWs = () => { const e = new EventEmitter(); e.readyState = 1; e.bufferedAmount = 0; e.sent = []; e.send = (s) => e.sent.push(JSON.parse(s)); e.close = (c) => { e.readyState = 3; e.closedWith = c; e.emit('close'); }; e.ping = () => {}; e.terminate = () => e.close(1006); return e; };
-  const lv = await makeDeck(owner); await members(owner, lv.id, ['ama.burland@example.com'], 'edit');
-  const ama4 = await login('ama.burland@example.com'), owner3 = await login('owner@example.com');
-  const uA = { id: (await sql`SELECT id FROM users WHERE email = 'owner@example.com'`)[0].id, email: 'owner@example.com' }, uB = { id: (await sql`SELECT id FROM users WHERE email = 'ama.burland@example.com'`)[0].id, email: 'ama.burland@example.com' };
+  const lv = await makeDeck(owner); await members(owner, lv.id, ['ama.test@example.com'], 'edit');
+  const ama4 = await login('ama.test@example.com'), owner3 = await login('owner@example.com');
+  const uA = { id: (await sql`SELECT id FROM users WHERE email = 'owner@example.com'`)[0].id, email: 'owner@example.com' }, uB = { id: (await sql`SELECT id FROM users WHERE email = 'ama.test@example.com'`)[0].id, email: 'ama.test@example.com' };
   const deckRow = { id: lv.id };
   const wA = fakeWs(), wB = fakeWs();
   await hubA.attach(wA, { user: uA, deck: deckRow, cookie: owner3.cookie, since: 0 }); await hubB.attach(wB, { user: uB, deck: deckRow, cookie: ama4.cookie, since: 0 });
@@ -376,7 +376,7 @@ try {
     useRules([]);
 
     // M1: the ring is bounded by bytes, merged catch-ups never enter it, a heap threshold refuses new feeds
-    const rg = await makeDeck(owner); await members(owner, rg.id, ['ama.burland@example.com'], 'edit');
+    const rg = await makeDeck(owner); await members(owner, rg.id, ['ama.test@example.com'], 'edit');
     const mem2 = createMemoryPubsub(); __setPubsub(mem2); const hr = createHub({ getPubsub: async () => mem2 });
     const wr = fakeWs(); await hr.attach(wr, { user: uOwner, deck: { id: rg.id }, cookie: owner.cookie, since: 0 });
     const keep = CAPS.ringBytes; CAPS.ringBytes = 300;
@@ -395,7 +395,7 @@ try {
     CAPS.heapMax = keepHeap;
 
     // L1 + M2 + INFO: presence between instances
-    const pr = await makeDeck(owner); await members(owner, pr.id, ['ama.burland@example.com'], 'edit');
+    const pr = await makeDeck(owner); await members(owner, pr.id, ['ama.test@example.com'], 'edit');
     const mem3 = createMemoryPubsub(); const wire = []; await mem3.subscribe(channelOf(pr.id), (m) => wire.push(JSON.parse(m)), () => {});
     const hA = createHub({ getPubsub: async () => mem3 }), hB = createHub({ getPubsub: async () => mem3 });
     const pw = (n) => wire.filter((m) => m.t === 'p').length;
@@ -436,7 +436,7 @@ try {
     for (const w of [w1, w2, w3]) w.close(1000);
 
     // L2: an access event that arrives while a periodic check is in flight is not lost
-    const ac = await makeDeck(owner); await members(owner, ac.id, ['ama.burland@example.com'], 'edit');
+    const ac = await makeDeck(owner); await members(owner, ac.id, ['ama.test@example.com'], 'edit');
     const mem4 = createMemoryPubsub(); const hc = createHub({ getPubsub: async () => mem4 }); const wa = fakeWs();
     const conn = await hc.attach(wa, { user: uB, deck: { id: ac.id }, cookie: ama4.cookie }); await sleep(200);
     useRules([[/AS owner_email/, { hold: 300 }]]);
@@ -447,7 +447,7 @@ try {
     ok(wa.closedWith === 4003 && Date.now() - tEv < 1500, `an access event during an in-flight recheck still closes the stream (${Date.now() - tEv} ms, not the next 25 s tick)`);
     await first; useRules([]);
     // ... and the handshake-to-attach window: access removed before attach finishes is noticed by the check run right after attach
-    const ad = await makeDeck(owner); await members(owner, ad.id, ['ama.burland@example.com'], 'edit');
+    const ad = await makeDeck(owner); await members(owner, ad.id, ['ama.test@example.com'], 'edit');
     const wd = fakeWs(); await sql`DELETE FROM deck_members WHERE deck_id = ${ad.id}`;
     await hc.attach(wd, { user: uB, deck: { id: ad.id }, cookie: ama4.cookie }); for (let i = 0; i < 80 && wd.closedWith == null; i++) await sleep(25);
     ok(wd.closedWith === 4003, 'access lost between the handshake and the attach is caught by a check run right after attach');
@@ -469,7 +469,7 @@ try {
     const cs = captureCaret(d, 'a1', 'step0', { value: 'cap', selectionStart: 3, selectionEnd: 3 }); typeOf(d, 'a1', 'step0').insert(0, '>> ');
     ok(resolveCaret(d, cs, '>> cap').start === 6, 'step captions are bound the same way');
     ok(resolveCaret(d, captureCaret(d, 'a1', 'notes', { value: 'x', selectionStart: 1, selectionEnd: 1 }), 'x') !== null && typeOf(d, 'nope', 'notes') === null && captureCaret(d, 'nope', 'notes', { value: '', selectionStart: 0 }) === null, 'a field whose slide is gone has no caret to keep');
-    ok(firstName('ama.burland@x.com') === 'Ama' && firstName('KOFI_m@x.com') === 'Kofi' && firstName('1234@x.com') === '1234' && firstName('') === 'Someone' && personOf('a@b.co').color === PALETTE[[...'a@b.co'].reduce((a, c) => (a + c.codePointAt(0)) % 997, 0) % 6], 'names, initials and colours come from the address with the same palette as the share dialog');
+    ok(firstName('ama.test@x.com') === 'Ama' && firstName('KOFI_m@x.com') === 'Kofi' && firstName('1234@x.com') === '1234' && firstName('') === 'Someone' && personOf('a@b.co').color === PALETTE[[...'a@b.co'].reduce((a, c) => (a + c.codePointAt(0)) % 997, 0) % 6], 'names, initials and colours come from the address with the same palette as the share dialog');
     ok(mergeLines('Slide 3 \n\nsecond', ['Slide 3', 'second'], ['Slide 3', 'second', 'third']) === 'Slide 3 \n\nsecond\nthird' && mergeLines('a \nb', ['a', 'b'], ['a', 'b2']) === 'a \nb2' && mergeLines('a \nb', ['a', 'b'], ['a2', 'b']) === 'a2 \nb' && mergeLines('a\nb\nc', ['a', 'b', 'c'], ['a', 'c']) === 'a\nc' && mergeLines('x', ['a'], ['a', 'b']) === 'a\nb', 'a change by somebody else is applied to what is in the box, keeping the spaces and empty lines being typed (and falls back to the deck text when the box is not what was expected)');
     ok(domOffset('Slide 3 \n\nsecond', 1, 3) === 13 && domOffset('  a', 0, 1) === 3 && domOffset('', 0, 0) === 0, 'caret offsets are found in the box\'s own text (blank lines and leading spaces included)');
     ok(LIVE_POLL === 45000, 'while the stream is up the poll is a 45 s safety net');

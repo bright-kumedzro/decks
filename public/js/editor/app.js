@@ -861,7 +861,7 @@ async function importFile(file, mode = {}) {
     const rec = deck.imports?.[hash], doneBefore = new Set(rec ? parseRanges(rec.done) || [] : []);
     const all = Array.from({ length: numPages }, (_, i) => i + 1), left = all.filter((p) => !doneBefore.has(p));
     let choice = mode.choice, pages = null, trimmed = false;
-    if (choice === undefined && doneBefore.size && !left.length && lowSlides(hash).length) { toast('Finishing the full-quality versions of this PDF’s pages…'); return; }   // (the upgrade starts when this returns)
+    if (choice === undefined && doneBefore.size && !left.length && lowSlides(hash).length) { lowSlides(hash).forEach((s) => mine.add(s.id)); toast('Finishing the full-quality versions of this PDF’s pages…'); return; }   // (the upgrade starts when this returns)
     if (choice === undefined && doneBefore.size) { choice = await askSame({ numPages, doneCount: doneBefore.size, nextPage: left[0] ?? 1 }); if (choice === null) return; }
     if (choice === undefined) choice = 'choose';
     if (choice === 'continue') { pages = left.slice(0, room); trimmed = left.length > room; }
@@ -896,6 +896,7 @@ async function runImport({ session, hash, numPages, pages, base, ac, dlg, msg, b
       let slide;
       if (r.ok) { slide = imageSlide(await keepImage(r.page), r.page); if (preview) { slide.lo = true; slide.src = hash; slide.page = n; } }
       else { skipped++; slide = pendingSlide(hash, n); console.warn(`page ${n} skipped: ${r.error?.message}`); }
+      mine.add(slide.id);
       deck.slides.splice(base + added, 0, slide);
       added++; pageMs.push(Math.round(performance.now() - tLast)); tLast = performance.now();
       recordImport(hash, numPages, [n]);
@@ -927,6 +928,10 @@ async function runImport({ session, hash, numPages, pages, base, ac, dlg, msg, b
 /* ---- quality upgrade: previews (lo) -> full size, in the background ---- */
 let upgrade = null;   // { hash, ac, total, done, failed }
 const lowSlides = (hash) => (deck?.slides || []).filter((s) => s.lo && (!hash || s.src === hash));
+/* Only slides this tab put in (or that its user explicitly asked to finish) are ever upgraded from the PDF: a co-editor could otherwise add
+   lo slides for pages the owner left out of the import, and this tab would render those pages and upload them into the shared deck. */
+const mine = new Set();
+const ownLow = (hash) => lowSlides(hash).filter((s) => mine.has(s.id));
 function paintUpgrade() {
   const u = upgrade, n = $('upgrade');
   n.hidden = !u; if (u) $('up-text').textContent = `Improving quality… ${u.done} of ${u.total}`;
@@ -934,20 +939,20 @@ function paintUpgrade() {
 $('up-pause').onclick = () => { upgrade?.ac.abort(); };
 function maybeUpgrade(hash) {
   if (!deck || upgrade || importing || retrying.size || !RENDER.progressive) return;
-  const file = sessionFiles.get(hash); if (!file || !lowSlides(hash).length) return;
+  const file = sessionFiles.get(hash); if (!file || !ownLow(hash).length) return;
   startUpgrade(hash, file);
 }
 async function startUpgrade(hash, file) {
   const deckId = deck.id, ac = new AbortController();
-  const pagesTodo = [...new Set(lowSlides(hash).map((s) => s.page))].sort((a, b) => a - b);
-  const up = upgrade = { hash, ac, total: lowSlides(hash).length, done: 0, failed: 0 };
+  const pagesTodo = [...new Set(ownLow(hash).map((s) => s.page))].sort((a, b) => a - b);
+  const up = upgrade = { hash, ac, total: ownLow(hash).length, done: 0, failed: 0 };
   paintUpgrade(); renderStrip();
   let session; const t0 = performance.now();
   try {
     session = await openPdf(file, { signal: ac.signal }); await session.open();
     for await (const { n, r } of renderQueue(file, pagesTodo, { signal: ac.signal, concurrency: concurrencyFor(file), width: widthFor(), extras: false, session })) {
       if (ac.signal.aborted || !deck || deck.id !== deckId) break;
-      const targets = deck.slides.filter((s) => s.lo && s.src === hash && s.page === n);
+      const targets = deck.slides.filter((s) => s.lo && s.src === hash && s.page === n && mine.has(s.id));
       if (!r.ok) { up.failed += targets.length; continue; }
       if (!targets.length) continue;
       const aid = await keepImage(r.page);
@@ -965,7 +970,7 @@ async function startUpgrade(hash, file) {
     session?.destroy(); upgrade = null; paintUpgrade();
     if (deck && deck.id === deckId) { await flush(); renderStrip(); renderPanel(); }
     if (lastImport && !ac.signal.aborted) lastImport.upgradeMs = Math.round(performance.now() - t0);
-    if (!ac.signal.aborted && up.done > 0 && deck && lowSlides(hash).length) setTimeout(() => maybeUpgrade(hash), 0);
+    if (!ac.signal.aborted && up.done > 0 && deck && ownLow(hash).length) setTimeout(() => maybeUpgrade(hash), 0);
   }
 }
 

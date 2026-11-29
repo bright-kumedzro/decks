@@ -320,7 +320,7 @@ export async function batchSuite({ browser, newPage, shot, ok, sleep, ready, dev
   console.log('  co-editing: apply to all');
   {
     const J = { 'Content-Type': 'application/json', Origin: URL0 };
-    const OWNER = 'bright@example.com', AMA = 'ama.burland@example.com';
+    const OWNER = 'bright@example.com', AMA = 'ama.test@example.com';
     const lastMail = (to) => [...dev.mails].reverse().find((m) => m.to === to);
     async function login(email) {
       await dev.sql`DELETE FROM rate_limits`;

@@ -678,6 +678,15 @@ try {
       ok((await push(other, mine.id, mc)).status === 200, 'they can still edit it');
       ok((await members(other, mine.id, ['x@example.com'], 'view', { notify: false })).status === 403 && (await call(other, 'PATCH', `/api/decks/${mine.id}`, { general: 'link_view' })).status === 403 && (await call(other, 'DELETE', `/api/decks/${mine.id}`)).status === 403 && (await call(other, 'PATCH', `/api/decks/${mine.id}/members/x%40example.com`, { role: 'edit' })).status === 403 && (await call(other, 'DELETE', `/api/decks/${mine.id}/members/x%40example.com`)).status === 403 && (await call(other, 'POST', '/api/decks', {})).status === 403, 'but cannot share, change general access, manage members, delete or create decks');
       ok((await get(other, '/api/decks').then((r) => r.json())).decks.find((d) => d.id === mine.id)?.access === 'edit', 'and the list shows them as an editor, not the owner');
+      // security review M1: with no invite left, a de-listed owner keeps the session but loses their decks (they could otherwise keep rewriting link decks for 30 days)
+      await call(owner, 'DELETE', `/api/decks/${theirs.id}/members/${encodeURIComponent('other@example.com')}`);
+      ok((await get(other, '/api/auth/me').then((r) => r.json())).email === 'other@example.com', 'with the invite gone, the de-listed owner is still signed in');
+      ok((await call(other, 'GET', `/api/decks/${mine.id}`)).status === 404, '...but their own restricted deck is now a 404 to them');
+      const mc2 = client(); Y.applyUpdate(mc2.doc, Y.encodeStateAsUpdate(mc.doc)); mc2.sent(); applyJson(mc2.doc, { ...deckJson(), title: 'should not land' });
+      ok((await push(other, mine.id, mc2)).status !== 200, '...they cannot edit it');
+      ok(!(await get(other, '/api/decks').then((r) => r.json())).decks.length, '...and their list is empty');
+      await members(owner, theirs.id, ['other@example.com'], 'view', { notify: false });
+      ok((await call(other, 'GET', `/api/decks/${mine.id}`).then((r) => r.json())).role === 'edit', 're-invited, they get edit on their own deck back');
     });
     const link = await makeDeck(owner, { general: 'link_view' });
     const strangerMeta = await (await get(other, `/api/decks/${link.id}`)).text();
