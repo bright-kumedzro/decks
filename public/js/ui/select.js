@@ -75,6 +75,8 @@ export function createSelect({ options = [], value, label = '', onChange, id, di
     if (phone) {
       const bg = document.createElement('div'); bg.className = 'sheet-bg'; bg.addEventListener('pointerdown', () => close(true)); layer.append(bg);
     }
+    // a press on a row must not take the focus off the button: that blur would close the popover before the click completes (a held mouse button)
+    layer.addEventListener('mousedown', (e) => { if (layer.contains(e.target)) e.preventDefault(); });
     layer.append(list);
     (btn.closest('dialog[open]') || document.body).append(layer);   // inside a modal dialog the popover must live in the dialog, or it would sit under it
     btn.setAttribute('aria-expanded', 'true');
