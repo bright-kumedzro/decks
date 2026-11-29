@@ -55,7 +55,7 @@ export async function uiSuite({ browser, newPage, shot, ok, sleep, ready, dev, U
   /* ---------------- top bar ---------------- */
   console.log('  top bar');
   ok(!(await page.$('#btn-import, #btn-statement, #btn-decks, #btn-presenter, #sb-prev, #sb-next, #sb-up, #sb-down, #sb-dup, #sb-del')), 'no standalone Import PDF, Add statement, Decks, Presenter view, Previous/Next, Move or slide-bar buttons are left');
-  ok(await page.$eval('.actions', (a) => [...a.children].map((c) => c.id || c.className).join()) === 'theme-toggle,btn-share,split,acct', 'right side of the bar: theme toggle, Share, Present split button, account (Sign in or avatar)');
+  ok(await page.$eval('.actions', (a) => [...a.children].filter((c) => !c.hidden).map((c) => c.id || c.className).join()) === 'theme-toggle,btn-share,split,acct', 'right side of the bar: theme toggle, Share, Present split button, account (Sign in or avatar)');
   ok(/UI test deck/.test(await page.$eval('#title-btn', (b) => b.textContent)) && (await page.$eval('#title', (i) => i.hidden)), 'left side: the deck title is a button (the name input is hidden until Rename)');
   await page.click('#title-btn'); await page.waitForSelector('.menu');
   ok((await labels(page)).join('|') === 'Rename|Your decks…|New deck|Import PDF as a new deck…', 'the title opens a menu: Rename, Your decks…, New deck, Import PDF as a new deck');
@@ -493,7 +493,7 @@ export async function phoneSuite({ browser, newPage, shot, ok, sleep, ready, URL
   const hscroll = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   ok(await page.evaluate(() => matchMedia('(hover: none)').matches || matchMedia('(pointer: coarse)').matches), 'the emulated phone has no hover');
   ok(await hscroll() <= 0, `no horizontal scroll at 390 px (${await hscroll()})`);
-  const barOk = await page.evaluate(() => [...document.querySelectorAll('.top .actions > *, .top .brand, #title-btn')].every((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth + 0.5; }));
+  const barOk = await page.evaluate(() => [...document.querySelectorAll('.top .actions > *, .top .brand, #title-btn')].filter((e) => !e.hidden).every((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth + 0.5; }));
   ok(barOk, 'the phone top bar (logo, deck title, theme, Share, Present, Sign in) fits the screen');
   await SHOT('phone-topbar', 'light'); await SHOT('phone-topbar', 'dark');
   ok(await page.$eval('#strip .sl:nth-child(2) .sl-more', (b) => getComputedStyle(b).display !== 'none') && await page.$eval('#strip .sl:nth-child(2) .sl-acts', (b) => getComputedStyle(b).display === 'none'), 'on a phone each thumbnail shows a small ⋯ button instead of hover actions');

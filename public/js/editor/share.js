@@ -3,6 +3,7 @@
    openShare({ id, title, role, url, toast, onClose }) */
 import { el, api, avatar, account } from './account.js';
 import { createSelect } from '../ui/select.js';
+import { mountLinks } from './share-links.js';
 
 const MAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/, MAX_TO = 10, NOTE_MAX = 280;
 const ROLE_OPTS = [{ value: 'view', label: 'Can view' }, { value: 'edit', label: 'Can edit' }];
@@ -23,6 +24,7 @@ export async function openShare({ id, title, role, toast, onClose }) {
   const msg = el('p', { class: 'muted small', role: 'status', id: 'sh-msg', text: '' });
   const people = el('ul', { class: 'people', id: 'sh-people', 'aria-label': 'People with access' });
   const generalBox = el('div', { class: 'general', id: 'sh-general' });
+  const links = isOwner ? mountLinks({ id, msg, toast }) : null;
   const close = el('button', { class: 'btn primary', type: 'button', id: 'sh-done-btn', text: 'Done', onclick: () => d.close() });
   d.append(el('h2', { id: 'sh-title', text: `Share “${title || 'Untitled deck'}”` }));
 
@@ -112,6 +114,7 @@ export async function openShare({ id, title, role, toast, onClose }) {
       catch (e) { msg.className = 'err small'; msg.textContent = e.message || 'Could not change that.'; sel.setValue(state.general); }
       drawGeneral();
     } }) : null;
+    links?.setGeneral(state.general);
     generalBox.replaceChildren(icon, el('div', { class: 'ga-t' }, isOwner ? sel.el : el('b', { id: 'sh-access-ro', text: ACCESS_OPTS.find((o) => o.value === state.general).label }), explain,
       isOwner ? null : el('p', { class: 'muted small', id: 'sh-ro-note', text: 'Only the owner can change access.' })));
   }
@@ -126,7 +129,7 @@ export async function openShare({ id, title, role, toast, onClose }) {
   const linkNote = el('p', { class: 'muted small', id: 'sh-link-note', text: '' });
   const paintLinkNote = () => { linkNote.textContent = state.general === 'link_view' ? 'The link works for anyone.' : 'With Restricted, the link only works for people who have access.'; };
 
-  d.append(...[add].filter(Boolean), el('h3', { class: 'subh', text: 'People with access' }), people, el('h3', { class: 'subh', text: 'General access' }), generalBox, msg,
+  d.append(...[add].filter(Boolean), el('h3', { class: 'subh', text: 'People with access' }), people, el('h3', { class: 'subh', text: 'General access' }), generalBox, ...(links ? [el('h3', { class: 'subh', text: 'Links' }), links.box] : []), msg,
     el('div', { class: 'dlg-actions sh-foot' }, el('div', { class: 'sh-linkbox' }, copy, linkNote), close));
   document.body.append(d);
   d.addEventListener('close', () => { d.remove(); if (dlg === d) dlg = null; onClose?.(state); });
@@ -135,7 +138,7 @@ export async function openShare({ id, title, role, toast, onClose }) {
     const r = await api('GET', `/api/decks/${id}/members`);
     state = { owner: r.owner, general: r.general, members: r.members };
   } catch (e) { msg.className = 'err small'; msg.textContent = 'Could not load who has access.'; }
-  drawPeople(); drawGeneral(); paintLinkNote();
+  drawPeople(); drawGeneral(); paintLinkNote(); links?.load();
   const gen = generalBox; new MutationObserver(paintLinkNote).observe(gen, { childList: true });
   return d;
 }

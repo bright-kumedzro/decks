@@ -14,6 +14,14 @@
       "destination": "/api/d?id=:id"
     },
     {
+      "source": "/d/:id/:l",
+      "destination": "/api/d?id=:id&l=:l"
+    },
+    {
+      "source": "/e/:id/analytics",
+      "destination": "/"
+    },
+    {
       "source": "/e/:id",
       "destination": "/"
     }

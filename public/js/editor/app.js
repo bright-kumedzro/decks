@@ -17,6 +17,7 @@ import { markSignedIn, maybeOfferPasskey, resumeAddPasskey, passkeysDialog } fro
 import { listPasskeys, removePasskey } from '../passkeys.js';
 import { openDeckSync } from './sync.js';
 import { openShare } from './share.js';
+import { renderAnalytics } from './analytics.js';
 import { initHome } from './home.js';
 import { docToJson } from '/vendor/yjs/doc.js';
 import { cleanDeck, cleanCount, COUNT_MAX, labelMax, STEP_KINDS, LIMITS, DIRECTIONS } from '../player/schema.js';
@@ -162,7 +163,7 @@ async function openDeck(raw) {
 const freshDeck = () => (account.email ? newCloudDeck() : openDeck(newDeck()));
 
 /* ---------------- rendering ---------------- */
-const cur = () => deck.slides[sel];
+const cur = () => deck?.slides[sel];   // null once the deck is left: a live-stream event can still arrive then
 const urlOf = (aid) => blobs.get(aid)?.url || '';
 
 function renderAll() {
@@ -1105,7 +1106,8 @@ async function hydrateAssets(id, assets) {
 
 function setMode(m) {
   document.body.dataset.mode = m;
-  $('home').hidden = m !== 'home'; $('app').hidden = m === 'home';
+  $('btn-analytics').hidden = true;   // shown again once a cloud deck is open (enterEditor)
+  $('home').hidden = m !== 'home'; $('analytics').hidden = m !== 'analytics'; $('app').hidden = m === 'home' || m === 'analytics';
   if (m === 'home') { document.title = 'Your decks · Decks'; $('saved').textContent = ''; $('saved').dataset.state = ''; }
 }
 async function leaveEditor() {
@@ -1129,6 +1131,7 @@ const home = initHome({
   onNew: () => newCloudDeck(),
   onImport: () => pickPdf({ fresh: true }),
   onShare: (d) => openShare({ id: d.id, title: d.title, role: d.access, toast, onClose: () => home.refresh() }),
+  onAnalytics: (d) => go(`/e/${d.id}/analytics`),
 });
 async function newCloudDeck() {
   try { const r = await api('POST', '/api/decks', {}); await go(`/e/${r.id}`); return true; }
@@ -1195,6 +1198,7 @@ async function enterEditor(id) {
   if (!(await openDeck({ ...json, id, updatedAt: Date.now() }))) { return go('/', true); }
   cstate = sy.state() || 'saved'; conn = sy.conn(); paintCloud();
   $('btn-share').textContent = c.role === 'owner' ? 'Share' : 'Share';
+  $('btn-analytics').hidden = false;
   if (sessionStorage.getItem('decks:after') === 'share') { sessionStorage.removeItem('decks:after'); setTimeout(() => $('btn-share').click(), 200); }
 }
 const rememberCloud = (id) => { try { const s = new Set(JSON.parse(localStorage.getItem('decks:cloudids') || '[]')); s.add(id); localStorage.setItem('decks:cloudids', JSON.stringify([...s].slice(-300))); } catch {} };
@@ -1425,6 +1429,7 @@ async function claimLocal() {
 }
 
 /* ---- the buttons that were Publish ---- */
+$('btn-analytics').onclick = () => { if (cloud) go(`/e/${cloud.id}/analytics`); };
 $('btn-share').onclick = async () => {
   if (!cloud) {
     await startSignIn({ reason: 'Sign in to share this deck. It moves into your account and stays private until you share it.' });
@@ -1435,7 +1440,18 @@ $('btn-share').onclick = async () => {
 };
 
 /* ---- routing ---- */
+async function showAnalytics(id) {
+  await leaveEditor();
+  if (!account.email) { go('/', true); return; }
+  let meta = null;
+  try { meta = await api('GET', `/api/decks/${id}`); } catch { return showNeedAccess(id); }
+  if (meta.role !== 'owner' && meta.role !== 'edit') { go(`/d/${id}`, true); return; }
+  setMode('analytics');
+  await renderAnalytics({ root: $('analytics'), id, title: meta.title, role: meta.role, go, toast, onShare: () => openShare({ id, title: meta.title, role: meta.role, toast }) });
+}
 async function route() {
+  const an = /^\/e\/([A-Za-z0-9_-]{16})\/analytics\/?$/.exec(location.pathname);
+  if (an) return showAnalytics(an[1]);
   const m = /^\/e\/([A-Za-z0-9_-]{16})\/?$/.exec(location.pathname);
   if (m) return enterEditor(m[1]);
   if (account.email && account.configured) { await leaveEditor(); setMode('home'); home.show(); return; }

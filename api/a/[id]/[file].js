@@ -17,6 +17,7 @@ import { ASSET_ID } from '../../../lib/deckfmt.js';
 import { limit } from '../../../lib/limits.js';
 import { clientIp } from '../../../lib/http.js';
 import { cacheTag } from '../../../lib/cdn.js';
+import { grantFromCookie } from '../../../lib/links.js';
 
 const FILE = /^([a-f0-9]{32})\.(webp|jpg|png)$/;
 export const IMAGE_LIMIT = { max: 1500, windowMs: 60_000 };   // per deck and address, per minute: a deck of 80 slides opened by a room of people behind one address
@@ -35,10 +36,12 @@ export default async function handler(req, res) {
     if (!(await limit(`img:${id}:${clientIp(req)}`, IMAGE_LIMIT.max, IMAGE_LIMIT.windowMs))) { res.setHeader('Retry-After', '60'); res.setHeader('Cache-Control', 'no-store'); return res.status(429).end('slow down'); }
     const user = await currentUser(req);
     const deck = await getDeck(id, user);
-    const role = access(deck, user);
+    // a named link is its own grant: the viewer page set a short cookie naming it, and the link must still be on (checked here, per request)
+    const viaLink = deck && !access(deck, user) ? await grantFromCookie(req, id) : null;
+    const role = access(deck, user) || (viaLink ? 'view' : null);
     if (!role) return gone(res);
     if (!(await ensureRefs(deck)).includes(m[1])) return gone(res);   // not named by the deck any more (or never)
-    const open = deck.general_access === 'link_view';
+    const open = deck.general_access === 'link_view' && !viaLink;
     if (open) {
       const etag = `"${m[1]}"`;
       res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15');

@@ -30,7 +30,7 @@ function placeholder(d) {
   return el('span', { class: 'dc-ph' + (p.align === 'center' ? ' center' : ''), 'aria-hidden': 'true', style: `background:${bg};color:${ink};font-family:${font}system-ui,sans-serif` }, ...lines.map((l) => el('span', { class: 'dc-ph-l', text: l })));
 }
 
-export function initHome({ root, go, onNew, onImport, onShare, toast }) {
+export function initHome({ root, go, onNew, onImport, onShare, onAnalytics, toast }) {
   let tab = 'mine', q = '', rows = { mine: null, shared: null };
   const grid = el('ul', { class: 'dgrid', id: 'dgrid', 'aria-live': 'polite' });
   const search = el('input', { type: 'search', id: 'dsearch', class: 'dsearch', placeholder: 'Search decks', 'aria-label': 'Search decks', autocomplete: 'off', oninput: (e) => { q = e.target.value.trim().toLowerCase(); paint(); } });
@@ -72,6 +72,7 @@ export function initHome({ root, go, onNew, onImport, onShare, toast }) {
     openMenu(anchor, [
       { label: edit ? 'Open' : 'View', onSelect: () => (edit ? go(`/e/${d.id}`) : location.assign(`/d/${d.id}`)) },
       { label: 'Share…', onSelect: () => onShare(d) },
+      ...(edit ? [{ label: 'Analytics', onSelect: () => onAnalytics(d) }] : []),
       { label: 'Copy link', onSelect: async () => { try { await navigator.clipboard.writeText(`${location.origin}/d/${d.id}`); toast?.(d.general === 'link_view' ? 'Link copied' : 'Link copied. It works for people who have access.'); } catch { toast?.('Could not copy the link.'); } } },
       ...(own ? ['sep', { label: 'Delete', danger: true, onSelect: async () => {
         if (!(await confirmDialog({ title: `Delete “${d.title}”?`, message: 'It disappears for everyone it was shared with.', confirm: 'Delete deck' }))) return;

@@ -14,6 +14,8 @@ import { sendMail } from '../../../lib/mail.js';
 import { passkeyAddedEmail } from '../../../lib/emails.js';
 import { APP_URL } from '../../../lib/http.js';
 import { beginSession } from '../../../lib/signin.js';
+import { track } from '../../../lib/events.js';
+import { audit, short } from '../../../lib/audit.js';
 import { verifyRegistration, verifyAssertion, clientDataChallenge } from '../../../lib/webauthn.js';
 import { missingConfig } from '../[action].js';
 import { registrationOptions, authenticationOptions, spendChallenge, addPasskey, listPasskeys, getPasskey, usedPasskey, flagPasskey, renamePasskey, removePasskey, countPasskeys, userHandle, cleanName, readPk, newPkNonce, pkCookie, MAX_PASSKEYS } from '../../../lib/passkeys.js';
@@ -43,7 +45,7 @@ async function mine(req, res, bucket, max) {
   if (!sameOrigin(req)) { json(res, 403, { error: 'forbidden' }); return null; }
   const u = await currentUser(req);
   if (!u) { json(res, 401, { error: 'signin' }); return null; }
-  if (!(await limit(`${bucket}:${u.id}`, max, H))) { json(res, 429, { error: 'slow down' }); return null; }
+  if (!(await limit(`${bucket}:${u.id}`, max, H))) { audit(req, { action: 'auth.signin_limited', details: { kind: 'passkey' }, user: u }); json(res, 429, { error: 'slow down' }); return null; }
   return u;
 }
 
@@ -75,6 +77,8 @@ async function register(req, res) {
   const r = await addPasskey(u.id, rec, cleanName(b.name));
   if (r === 'max') return json(res, 409, { error: 'max' });
   if (r === 'exists') return json(res, 409, { error: 'exists' });
+  track('passkey_added', u.id);
+  audit(req, { action: 'passkey.added', targetKind: 'passkey', targetId: short(rec.id), user: u });
   // tell the account holder (never blocks or fails the registration)
   waitUntil((async () => { try { await sendMail({ to: u.email, ...passkeyAddedEmail({ name: cleanName(b.name), when: Date.now(), link: APP_URL() }) }); } catch (e) { console.error('mail error', e?.message); } })());
   return json(res, 200, { ok: true, passkeys: await listPasskeys(u.id) });
@@ -84,6 +88,7 @@ async function rename(req, res) {
   const u = await mine(req, res, 'pn', 60); if (!u) return;
   const b = readBody(req, 2000);
   if (typeof b?.id !== 'string' || !(await renamePasskey(u.id, b.id, cleanName(b.name)))) return json(res, 404, { error: 'not found' });
+  audit(req, { action: 'passkey.renamed', targetKind: 'passkey', targetId: short(b.id), user: u });
   return json(res, 200, { ok: true, passkeys: await listPasskeys(u.id) });
 }
 
@@ -91,6 +96,8 @@ async function remove(req, res) {
   const u = await mine(req, res, 'pd', 60); if (!u) return;
   const b = readBody(req, 2000);
   if (typeof b?.id !== 'string' || !(await removePasskey(u.id, b.id))) return json(res, 404, { error: 'not found' });
+  audit(req, { action: 'passkey.removed', targetKind: 'passkey', targetId: short(b.id), user: u });
+  audit(req, { action: 'auth.session_revoked', targetKind: 'user', targetId: u.id, user: u, details: { scope: 'others' } });
   await revokeOthers(u);   // removing a passkey is the cleanup after a suspected break-in: every other session of the account ends, this one stays
   return json(res, 200, { ok: true, passkeys: await listPasskeys(u.id) });
 }
@@ -98,7 +105,7 @@ async function remove(req, res) {
 async function loginOptions(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'method' });
   if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
-  if (!(await limit('po:' + clientIp(req), 120, H))) return json(res, 429, { error: 'slow down' });
+  if (!(await limit('po:' + clientIp(req), 120, H))) { audit(req, { action: 'auth.signin_limited', details: { kind: 'passkey' }, user: null }); return json(res, 429, { error: 'slow down' }); }
   const nonce = readPk(req) || newPkNonce();   // reuse the browser's nonce so several outstanding challenges (autofill and the button) all stay valid
   res.setHeader('Set-Cookie', pkCookie(nonce));
   return json(res, 200, { publicKey: await authenticationOptions(nonce) });
@@ -123,7 +130,7 @@ async function login(req, res) {
     if (!(await canSignIn(pk.email))) return no();
     await usedPasskey(pk.id, v.signCount);
   } catch (e) { console.error('passkey sign-in refused:', e?.reason || 'error'); return no(); }
-  const s = await beginSession(req, pk.email);
+  const s = await beginSession(req, pk.email, 'passkey');
   res.setHeader('Set-Cookie', s.cookie);
   return json(res, 200, { ok: true, email: pk.email });
 }

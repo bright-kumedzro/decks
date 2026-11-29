@@ -1,0 +1,20 @@
+/* Privacy and Terms pages: plain reading layout on the shared theme tokens (light and dark). */
+body.legal { margin: 0; background: var(--bg); color: var(--ink); font: 400 16px/1.65 'Plus Jakarta Sans', system-ui, sans-serif; }
+.legal-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; max-width: 760px; margin: 0 auto; }
+.legal-top .brand { color: var(--ink); text-decoration: none; font-weight: 700; letter-spacing: -.01em; }
+.legal-main { max-width: 720px; margin: 0 auto; padding: 12px 20px 56px; }
+.legal-main h1 { font-size: clamp(28px, 5vw, 38px); line-height: 1.15; letter-spacing: -.03em; margin: 18px 0 6px; }
+.legal-main h2 { font-size: 20px; letter-spacing: -.02em; margin: 34px 0 8px; }
+.legal-main p, .legal-main li { color: var(--ink); }
+.legal-main p { margin: 0 0 14px; }
+.legal-main ul { margin: 0 0 14px; padding-left: 22px; }
+.legal-main li { margin: 0 0 6px; }
+.legal-main a { color: var(--accent-text); text-underline-offset: 2px; }
+.legal-main .meta { color: var(--soft); font-size: 14px; margin-bottom: 22px; }
+.legal-main .lead { font-size: 18px; color: var(--soft); }
+.legal-main table { width: 100%; border-collapse: collapse; margin: 0 0 16px; font-size: 14.5px; }
+.legal-main th, .legal-main td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+.legal-main th { color: var(--soft); font-weight: 600; font-size: 13px; }
+.legal-foot { max-width: 720px; margin: 0 auto; padding: 0 20px 40px; color: var(--faint); font-size: 13px; }
+.legal-foot a { color: var(--soft); }
+@media (max-width: 520px) { .legal-main table, .legal-main thead, .legal-main tbody, .legal-main tr, .legal-main td, .legal-main th { display: block; } .legal-main thead { position: absolute; left: -9999px; } .legal-main tr { border-bottom: 1px solid var(--line); padding: 8px 0; } .legal-main td { border: 0; padding: 2px 0; } .legal-main td:first-child { font-weight: 600; } }

@@ -13,6 +13,7 @@ import { batchSuite } from './e2e-batch.mjs';
 import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
 import { focusSuite } from './e2e-focus.mjs';
 import { passkeySuite } from './e2e-passkeys.mjs';
+import { analyticsSuite } from './e2e-analytics.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(resolve(root, '../holeshot/package.json'));
@@ -422,6 +423,9 @@ try {
     await uctx.close();
     if (process.env.UI_PART !== 'phone') await viewerSuite(common);
   }
+
+  /* ---------------- viewer analytics, links, gate, privacy ---------------- */
+  if (want('analytics') || !only) await analyticsSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
 
   /* ---------------- the eight newer focus kinds ---------------- */
   if (want('focus') || !only) await focusSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });

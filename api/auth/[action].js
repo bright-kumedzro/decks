@@ -15,6 +15,7 @@ import { dbConfigured, db } from '../../lib/db.js';
 import { tell } from '../../lib/pubsub.js';
 import { limit, peek } from '../../lib/limits.js';
 import { beginSession } from '../../lib/signin.js';
+import { audit } from '../../lib/audit.js';
 import { googleConfigured, googleStart } from '../../lib/google.js';
 const DAY = 86400_000;
 import { normEmail, limitKey, validEmail, canSignIn, startLogin, redeemLink, redeemCode, clearCookie, currentUser, revokeSession, newNonce, preCookie, readPre, signupOpen, ownerList, TOKEN_MINUTES } from '../../lib/auth.js';
@@ -67,7 +68,7 @@ async function request(req, res) {
   if (!validEmail(email)) return json(res, 400, { error: 'email' });
   // limits count every attempt, allowed or not, so the answer never depends on who is on the list
   // (the pair limit stops one address from using up an address's whole budget; it is lower than the per-address one on purpose)
-  if (!(await limit('e:' + limitKey(email), 10, 3600_000)) || !(await limit('ep:' + clientIp(req) + '|' + limitKey(email), 3, 3600_000)) || !(await limit('i:' + clientIp(req), 20, 3600_000))) return json(res, 429, { error: 'slow down' });
+  if (!(await limit('e:' + limitKey(email), 10, 3600_000)) || !(await limit('ep:' + clientIp(req) + '|' + limitKey(email), 3, 3600_000)) || !(await limit('i:' + clientIp(req), 20, 3600_000))) { audit(req, { action: 'auth.signin_limited', details: { kind: 'email_request' }, user: null }); return json(res, 429, { error: 'slow down' }); }
   // the same work for everyone; only the mail is conditional, and it is sent after the response so timing tells nothing.
   // The code is bound to this browser: a cookie nonce, whose hash is stored with the row.
   const nonce = newNonce();
@@ -97,9 +98,9 @@ async function code(req, res) {
   const b = readBody(req, 500);
   const email = normEmail(b?.email), c = typeof b?.code === 'string' ? b.code.replace(/\s+/g, '') : '';
   if (!validEmail(email) || !/^\d{6}$/.test(c)) return json(res, 400, { error: 'code' });
-  if (!(await limit('ce:' + limitKey(email), 30, 3600_000)) || !(await limit('ci:' + clientIp(req), 60, 3600_000))) return json(res, 429, { error: 'slow down' });
+  if (!(await limit('ce:' + limitKey(email), 30, 3600_000)) || !(await limit('ci:' + clientIp(req), 60, 3600_000))) { audit(req, { action: 'auth.signin_limited', details: { kind: 'code' }, user: null }); return json(res, 429, { error: 'slow down' }); }
   // a daily cap on failed codes per address, counted only for real attempts (a row of this browser), so strangers cannot use it up
-  if (!(await peek('cf:' + limitKey(email), 40, DAY))) return json(res, 429, { error: 'slow down' });
+  if (!(await peek('cf:' + limitKey(email), 40, DAY))) { audit(req, { action: 'auth.signin_limited', details: { kind: 'code_daily' }, user: null }); return json(res, 429, { error: 'slow down' }); }
   const r = await redeemCode(email, c, readPre(req));
   if (!r.email) { if (r.counted) await limit('cf:' + limitKey(email), 40, DAY); return json(res, 400, { error: 'code' }); }
   return finish(req, res, r.email);
@@ -116,7 +117,7 @@ async function verify(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'method' });
   if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
   if (missingConfig().length) return json(res, 503, { error: 'unavailable', configured: false });
-  if (!(await limit('vi:' + clientIp(req), 60, 3600_000))) return json(res, 429, { error: 'slow down' });
+  if (!(await limit('vi:' + clientIp(req), 60, 3600_000))) { audit(req, { action: 'auth.signin_limited', details: { kind: 'link' }, user: null }); return json(res, 429, { error: 'slow down' }); }
   const who = await redeemLink(String(readBody(req, 700)?.token || ''));   // single use: the first request to flip used_at wins
   if (!who) return json(res, 400, { error: 'link' });
   return finish(req, res, who);
@@ -129,7 +130,9 @@ async function logout(req, res) {
   res.setHeader('Clear-Site-Data', '"cache", "storage"');   // nothing of the account stays readable in this browser (HTTP cache, IndexedDB, localStorage)
   const u = await currentUser(req);
   if (u) {
-    await revokeSession(u, readBody(req, 100)?.everywhere === true);
+    const everywhere = readBody(req, 100)?.everywhere === true;
+    await revokeSession(u, everywhere);
+    audit(req, { action: everywhere ? 'auth.signout_all' : 'auth.signout', targetKind: 'user', targetId: u.id, user: u });
     // live streams of this account notice at once, not at their next periodic check: tell every deck it has a stream on to re-check access
     try {
       const q = await db();
@@ -143,6 +146,6 @@ async function google(req, res) {
   if (req.method !== 'GET') return json(res, 405, { error: 'method' });
   if (!googleConfigured()) return json(res, 404, { error: 'not found' });   // nothing says which setting is missing
   if (missingConfig().length) return json(res, 503, { error: 'unavailable' });
-  if (!(await limit('gs:' + clientIp(req), 30, 3600_000))) return json(res, 429, { error: 'slow down' });
+  if (!(await limit('gs:' + clientIp(req), 30, 3600_000))) { audit(req, { action: 'auth.signin_limited', details: { kind: 'google' }, user: null }); return json(res, 429, { error: 'slow down' }); }
   return googleStart(req, res);
 }

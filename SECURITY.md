@@ -200,6 +200,107 @@ complete. If that delete fails, the next run still deletes it (a deck that alrea
 the daily cleanup (`sweepMigrated()`) removes public folders of decks that exist in the account with a matching owner. Until then
 `/d/<id>` falls back to the public copy, so no link breaks.
 
+
+## Viewer analytics, named links, email gate, platform events
+
+New data: `visits` (one row per counted open), `visit_slides` (time per slide), `deck_links` (named links), `deck_settings` (notify on/off,
+email gate on the general link), `view_notices` (one row per viewer per deck per day that already caused an email), `pro_waitlist`
+(user ids), `product_events` (platform usage counts, see below). Code: `lib/viewlog.js` (ingest), `lib/stats.js` (reads),
+`lib/links.js` (named links, grants, gate), `lib/analyticsroutes.js` (owner routes), `api/v.js` (the one endpoint a viewer's browser calls),
+`public/js/player/track.js` (client, about 1.7 KB gzipped, nothing third party).
+
+**What a visit stores:** deck, link used (id and name at that moment), a keyed hash of a random per-browser id (`HMAC(OWNER_KEY, deck|id)`, 22
+characters; the raw id stays in the viewer's localStorage, `decks:vk:<deck>`, never in a cookie, never shared between decks), country code
+from `x-vercel-ip-country` (two letters or NULL), device class (phone, tablet, desktop, from the user agent, which is then discarded), the
+slide ids at that time, start and last time, milliseconds per slide, furthest slide, and the address only when the viewer typed it at an email
+gate ("entered email", never verified) or is an invited member (account id). **Never stored: IP address, full user agent, referrer.**
+Retention: 12 months (`cleanupAccounts()` deletes visits older than that; `visit_slides` cascade); deleting a deck deletes its visits at
+once (`softDelete`), the rest cascades at purge; the owner can delete one viewer's data or all of the deck's analytics.
+
+**What counts:** the browser calls `start` only after the deck has rendered (and after prerender activation). The server refuses to count (no
+row): the owner and editors, bots and link-preview fetchers (user agent list in `lib/viewlog.js`, empty or tiny user agents, headless, scripted
+clients), `DNT: 1`, `Sec-GPC: 1`, `Sec-Purpose: prefetch/prerender`, a link that is off or expired, a gate not yet passed, decks that do
+not exist or the caller cannot see (the answer is the same `{ track: false }`). The client additionally sends nothing when `navigator.doNotTrack`,
+`globalPrivacyControl` or `webdriver` is set, or when the viewer chose "Don't track me" (`decks:notrack` in localStorage, all decks; reversible;
+choosing it also calls `forget`, which deletes this browser's visits of that deck). Legacy (pre-account) decks are not tracked.
+
+**Visit token and events.** `start` answers with `sign({ v: visit, d: deck, l: link, k: visitor, exp }, 'visit')` (HMAC under SESSION_SECRET, scope
+`visit`, 30 minutes, renewed by every accepted batch). A batch `{ tok, q, s: [[slide, ms], ...] }` is accepted only if the token verifies and
+its visit row matches deck, link and visitor; `q` (a sequence number) must be greater than the stored one, claimed with one conditional
+`UPDATE ... WHERE seq < q` (replays and out-of-order batches match nothing); at most 50 segments per batch and 3,000 per visit; slide index must
+be inside the deck snapshot taken at `start`; one segment is capped at 30 minutes; the time in a batch is scaled down to the time that really
+passed since the visit started (+3 s, in total, see Review fixes), so a client cannot invent attention. Limits (`rate_limits`): start 900/hour per address and 1,000/hour per deck and 30,000/hour overall; events 600/hour per visit and 9,000/hour per address. The body is capped at 4 KB.
+
+**Transport and CSRF.** `POST /api/v` obeys the normal rule (our `Origin` + `application/json`). The client uses `fetch(..., { keepalive: true })`
+on `pagehide` and `visibilitychange`. `navigator.sendBeacon` is **not** used: it cannot send `application/json` without a CORS preflight and a
+`text/plain` beacon would need a CSRF exception; there is no exception. The only GET with a side effect is the unsubscribe link (below).
+
+**Named links.** Token in the URL path `/d/<deck>/<token>`: 12 random characters (row id) + 16 characters of `HMAC(OWNER_KEY, 'link|' + id)`; nothing
+secret is stored, a guessed id fails the HMAC (`parseLinkToken`, constant-time). **OWNER_KEY is therefore now also load-bearing for links and viewer
+hashes: set it, never rotate it** (rotating breaks every named link and renumbers "Viewer N"; if it is unset the fallback is SESSION_SECRET with the same
+consequence). A valid, on, unexpired link is its own grant: the viewer page opens even when General access is Restricted and sets a 6-hour
+cookie `__Host-decks_lg_<deck>` (signed, HttpOnly) so the images route (`/api/a`) can serve that deck's images; that route re-checks in the database
+on every request that the link is still on, so turning a link off or letting it expire stops images at once. Pages reached through a named link
+are `private, no-store` with `Referrer-Policy: no-referrer`. An off or expired link shows the same friendly 410 page whatever the deck (no title,
+no cover); a wrong key or unknown id is "no such deck". Members keep their own access whatever the link says. Up to 25 links per deck. Expiry:
+named links only (the general link's on/off is General access; there is no expiry on it in v1).
+**Email gate** (per named link, and for the general link via `deck_settings.ask_email`): the page contains no deck data until an address has been typed;
+`POST /api/v {t:'gate'}` validates the format, rate-limits (120/hour per address) and sets `__Host-decks_g_<deck>` = signed `{ email, link, exp 30 days }`
+(HttpOnly, SameSite=Lax, Secure). It is a soft gate: the address is not verified (the UI says "entered email"), and anyone can type any address. Members
+are never gated. Gated pages are not edge-cached.
+
+**Who can read and change.** `GET analytics` and the visit timeline: owner and editors (they already see the members and the deck); invited viewers
+and strangers get 403/404 before any query. Links (create, rename, on/off, expiry, gate, delete, and the URLs themselves), settings (notifications, general
+gate), deleting a viewer's data or all of the deck's analytics: owner only (editors never receive link URLs, a link is a grant). All writes need
+CSRF + the general API limit; link creation 60/hour per owner. Tests: `scripts/test-analytics.mjs` (every route as anonymous, stranger, invited
+viewer, editor, owner).
+
+**Email on views.** "Someone just opened <deck>" goes to the deck owner, at most once per viewer per deck per day (`view_notices` insert-or-skip),
+and at most 10 per deck and 30 per owner per day (a stranger inventing viewer ids cannot flood the owner's inbox), only when `deck_settings.notify`
+is not false (default on). The text is escaped, the subject cannot carry line breaks (`sendMail`). The footer link is
+`/api/v?u=<sign({d: deck, exp: 2 years}, 'unsub')>`: one click, no login, GET, idempotent, turns that deck's notifications off and nothing else
+(a mail scanner that opens it only switches an optional email off; the owner can switch it back in Share). It is not an RFC 8058 one-click POST,
+so no List-Unsubscribe header is sent.
+
+**Platform events (`product_events`).** `lib/events.js` `track(name, userId, props)`: server side only, fire-and-forget (`waitUntil`, errors swallowed,
+logged only with `DEBUG`), props pass a per-event allow-list of enums, booleans and small integers (an unknown event or a value outside the
+list is dropped, so no email, title, file name or free text can be stored; tested). Recorded: signed_up and signed_in (method), deck_created
+(source enum from the request body), share_changed (general), invite_sent (count), link_created (named, ask_email), pro_list_joined,
+passkey_added, analytics_viewed. **Not recorded** because no server request happens: pdf_imported (the import runs in the browser) and
+present_started (presenting is client side). 24 months retention (cleanup); `user_id` is `ON DELETE SET NULL`, so deleting an account keeps the counts.
+
+**Security log (`audit_log`, `lib/audit.js`).** Append-only record of account, sharing and link changes: actor (user id, or kind `admin`, `system`,
+`viewer`), action, target (kind, id), deck id, small `details`, country (`x-vercel-ip-country`) and a coarse device class. No IP address, no user agent, no email,
+no title or name. `audit(req, {...})` never throws and never blocks (fire-and-forget with `waitUntil`, errors swallowed), `details` pass a per-action
+allow-list of enums, ids, booleans and small integers (a member is recorded by user id, never by address). Recorded: `auth.signin` (method),
+`auth.signin_limited` (which limit: email_request, code, code_daily, link, google, passkey), `auth.signout`, `auth.signout_all`, `auth.session_revoked`,
+`account.created`, `account.deleted`, `passkey.added/renamed/removed`, `deck.created/deleted/restored/renamed` (restored has no route yet), `share.general_changed`,
+`share.member_invited/role_changed/removed`, `link.created/renamed/enabled/disabled/expiry_set/ask_email_changed/deleted`, `analytics.viewer_deleted`,
+`analytics.deleted_all`, `settings.notify_changed`, `settings.gate_changed`, `pro.joined`, `viewer.opted_out`. Reserved, not written yet: `admin.*` and `billing.*`.
+**Append-only is enforced by the database**: trigger `audit_guard` (BEFORE UPDATE OR DELETE, and `audit_notruncate` for TRUNCATE) raises `audit_log is append-only`.
+The application has no UPDATE or DELETE statement against the table. Two exceptions, both inside SQL: (1) the 24-month retention (`cleanupAccounts()`) is one
+statement, `WITH s AS (SELECT set_config('decks.audit_prune','on',true)) DELETE FROM audit_log WHERE at < now() - interval '24 months' AND (SELECT count(*) FROM s ...) = 1`;
+the setting is transaction-local, so nothing else can ride on it; (2) the trigger `audit_user_gone` (BEFORE DELETE ON users) sets `decks.audit_anon` locally and
+replaces `actor_user_id` with NULL and `actor_label` with a random `deleted user #<8 hex>` in that user's rows (and in `target_id` and `details.member` where they name the user) (the guard only allows an UPDATE that changes
+exactly those two columns), then writes `account.deleted` (actor kind system, label as target, no email). A role that owns the table could still drop the trigger: use a
+separate database role for the application without ownership of `audit_log` if that matters (the Neon default role owns it).
+
+**Review fixes (analytics batch).** (1) Cookies are read with a plain parser (`readCookie` in `lib/http.js`), not a regular expression built from the name; the gate and
+link cookies are found anywhere in the header. (2) The open page of a deck is edge-cached only when no gate applies to anybody: a gate on the general link makes it
+`private, no-store` for members too, and switching that gate purges the CDN tag. (3) `forget` is limited (10 an hour per visit, 120 per address) and writes its audit row only
+when it deleted something. (4) Gate addresses must match a strict pattern (letters, digits and . _ % + - before the @, dotted labels and a letter TLD: no / : ? # quotes or spaces); the notification
+says "Someone who entered <address> (not verified) opened <deck>" with the address as plain text (not in the subject, not a link). (5) Start caps per hour: 1,000 per deck, 900 per address, 30,000
+overall (over a cap the visit is simply not recorded, never an error for the viewer); a visit takes its slide ids from `decks.slide_ids` (mirrored by every update, computed once for older decks): no read
+of the document per start; "all time" is bounded to the 12 months kept. (6) The time recorded for a visit can never exceed the time since it started plus 3 s, in total: parallel or repeated batches
+share one allowance; a batch is claimed with `UPDATE ... WHERE seq = <read>` and re-computed if another batch got in first. (7) Editors see everything the owner sees except the addresses viewers typed at an email gate, stripped in the API response (`lib/stats.js`): that visit is "Viewer n" with kind entered. Invited viewers show by account email to owner and editors (editors already read the member list in Share). (8) On account deletion the log's actor, `target_id` and `details.member` for that user are all rewritten to one random per-deletion label
+(`deleted user #<8 hex>`, not derived from the id: the key for a keyed label is not available in SQL, so it is random; the rows of one deletion share it). (9) A named link's image grant also requires the
+link's gate cookie when the link asks for an email, so switching a gate on takes effect for images at once. Launch step: add a WAF rate rule on `POST /api/v` (the database counters are a backstop).
+
+**Pages.** `/privacy` and `/terms` are static, no script; contact `contact@brightkumedzro.com`. Draft text, not legal advice.
+
+New secrets and settings: none (`OWNER_KEY` and `SESSION_SECRET` as before, see above). Needs the existing daily cleanup. Behind a CDN or WAF, add
+a rate rule on `POST /api/v` like the other endpoints; the database counters are the backstop.
+
 ## Known limits and things to look at
 
 - Updates are validated for structure and size, not for taste: an editor can still rewrite or empty the deck (that is what editing

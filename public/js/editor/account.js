@@ -54,7 +54,7 @@ export function signInDialog({ reason = '', next = '' } = {}) {
   return new Promise((resolve) => {
     const d = dlg = el('dialog', { class: 'dlg', id: 'dlg-signin', 'aria-labelledby': 'si-h' });
     const body = el('div', { id: 'si-body' }), actions = el('div', { class: 'dlg-actions', id: 'si-actions' });
-    d.append(el('h2', { id: 'si-h', text: 'Sign in to Decks' }), body, actions);
+    d.append(el('h2', { id: 'si-h', text: 'Sign in to Decks' }), body, actions, el('p', { class: 'muted small si-legal' }, 'By continuing you accept the ', el('a', { href: '/terms', target: '_blank', rel: 'noopener', text: 'Terms' }), ' and ', el('a', { href: '/privacy', target: '_blank', rel: 'noopener', text: 'Privacy' }), '.'));
     document.body.append(d);
     let waiting = null, done = false, email = '', pkAbort = null;
     const stopPasskey = () => { try { pkAbort?.abort(); } catch {} pkAbort = null; };
