@@ -14,6 +14,7 @@ import { stageSync } from '../player/sync.js';
 import { account, refreshAccount, signInDialog, paintAccountButton, api, maskEmail, avatar, onAccount } from './account.js';
 import { passkeysSupported } from '../passkeys.js';
 import { markSignedIn, maybeOfferPasskey, resumeAddPasskey, passkeysDialog } from './passkeyui.js';
+import { requireName, maybeOfferName, nameDialog } from './name.js';
 import { listPasskeys, removePasskey } from '../passkeys.js';
 import { openDeckSync } from './sync.js';
 import { openShare } from './share.js';
@@ -1365,7 +1366,9 @@ function paintAccount() {
   paintAccountButton($('acct'), {
     onSignIn: () => startSignIn(),
     onMenu: (anchor) => openMenu(anchor, [
+      ...(account.nameSet ? [{ label: account.name, disabled: true }] : []),
       { label: account.email, disabled: true },
+      { label: 'Your name…', onSelect: () => nameDialog({ toast }) },
       { label: 'Your decks', onSelect: () => go('/') },
       ...(passkeysSupported() ? [{ label: 'Passkeys…', onSelect: () => passkeysDialog({ toast }) }] : []),
       'sep',
@@ -1378,7 +1381,7 @@ function paintAccount() {
 }
 async function startSignIn({ reason, next = '' } = {}) {
   const who = await signInDialog({ reason });
-  if (who) await afterSignIn();
+  if (who) { await requireName(); await afterSignIn(); }   // a new account says what to call it before anything else
   return who;
 }
 $('saved-details').onclick = () => toast(`Details: ${troubleDetail || 'the server did not accept the save'}. Your changes are kept on this device and will be sent again automatically.`);
@@ -1398,7 +1401,7 @@ async function afterSignIn() {
   const next = new URLSearchParams(location.search).get('next');
   if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) { location.assign(next); return; }
   if (hit) await go(`/e/${hit.to}`, true); else await go('/', true);
-  if (!(await resumeAddPasskey({ toast }))) maybeOfferPasskey({ toast });
+  if (!(await resumeAddPasskey({ toast })) && !maybeOfferName({ toast })) maybeOfferPasskey({ toast });
 }
 async function claimLocal() {
   if (!account.email || !account.owner) return [];
@@ -1469,6 +1472,7 @@ async function route() {
 /* ---------------- boot ---------------- */
 (async () => {
   await refreshAccount();
+  await requireName();   // a brand-new account (code, link, Google without a usable name, passkey): one step, then the page the person came for
   const params = new URLSearchParams(location.search);
   paintAccount();
   onAccount(() => paintAccount());
@@ -1483,6 +1487,6 @@ async function route() {
   if (params.get('signin') === 'done') {   // back from Google (api/auth/google/callback): carry on exactly as after the code dialog
     if (account.email) await afterSignIn(); else history.replaceState(null, '', '/');
   }
-  if (!(await resumeAddPasskey({ toast }))) maybeOfferPasskey({ toast });
+  if (!(await resumeAddPasskey({ toast })) && !maybeOfferName({ toast })) maybeOfferPasskey({ toast });   // the name card first; the passkey offer waits for the next page
   if (params.get('signin') === '1' && account.email) { const next = params.get('next'); if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) location.replace(next); }
 })();

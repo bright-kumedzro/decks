@@ -11,7 +11,7 @@ import { esc } from '../lib/mail.js';
 import { APP_URL, clientIp } from '../lib/http.js';
 import { limit } from '../lib/limits.js';
 import { currentUser } from '../lib/auth.js';
-import { getDeck, deckJson } from '../lib/decks.js';
+import { getDeck, deckJson, markSeen } from '../lib/decks.js';
 import { viewGrant, grantCookie } from '../lib/links.js';
 import { viewerDeck } from '../lib/deckfmt.js';
 import { cacheTag } from '../lib/cdn.js';
@@ -22,7 +22,7 @@ const page = (res, code, title, msg, extra = '', art = 'not-found') => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'");
   res.setHeader('Cache-Control', 'private, no-store');   // never cached: who sees this depends on who asks
-  res.status(code).end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" data-t="light"><meta name="theme-color" content="#0c0c0c" media="(prefers-color-scheme: dark)" data-t="dark"><title>${esc(title)}</title><script src="/theme.js"></script><link rel="stylesheet" href="/css/theme.css"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/css/ui.css"><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:500 17px/1.5 'Plus Jakarta Sans',system-ui,sans-serif;text-align:center;padding:24px}h1{font-size:28px;margin:0 0 8px}p{margin:0}.m{color:var(--soft);margin-bottom:20px}a{color:var(--accent-text)}.c{font-size:12px;margin-top:24px}.c a{color:var(--soft)}.illo{display:block;margin:0 auto 14px;max-width:100%;height:auto}.theme-toggle{position:fixed;top:14px;right:14px}</style><body><div><img class="illo illo-dark" src="/img/illustrations/${art}.svg" alt="" loading="lazy" width="240" height="156"><img class="illo illo-light" src="/img/illustrations/light/${art}.svg" alt="" loading="lazy" width="240" height="156"><h1>${esc(title)}</h1><p class="m">${esc(msg)}</p>${extra}<p><a href="/">Make your own with Decks</a></p><p class="c">Illustration by <a href="https://storyset.com" target="_blank" rel="noopener">Storyset</a></p></div><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch theme"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></body></html>`);
+  res.status(code).end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" data-t="light"><meta name="theme-color" content="#0c0c0c" media="(prefers-color-scheme: dark)" data-t="dark"><title>${esc(title)}</title><meta property="og:type" content="website"><meta property="og:site_name" content="Decks by Bright Kumedzro"><meta property="og:title" content="Decks"><meta property="og:description" content="Present your slides like a launch film."><meta property="og:image" content="${APP_URL()}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${APP_URL()}/og.png"><script src="/theme.js"></script><link rel="stylesheet" href="/css/theme.css"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/css/ui.css"><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:500 17px/1.5 'Plus Jakarta Sans',system-ui,sans-serif;text-align:center;padding:24px}h1{font-size:28px;margin:0 0 8px}p{margin:0}.m{color:var(--soft);margin-bottom:20px}a{color:var(--accent-text)}.c{font-size:12px;margin-top:24px}.c a{color:var(--soft)}.illo{display:block;margin:0 auto 14px;max-width:100%;height:auto}.theme-toggle{position:fixed;top:14px;right:14px}</style><body><div><img class="illo illo-dark" src="/img/illustrations/${art}.svg" alt="" loading="lazy" width="240" height="156"><img class="illo illo-light" src="/img/illustrations/light/${art}.svg" alt="" loading="lazy" width="240" height="156"><h1>${esc(title)}</h1><p class="m">${esc(msg)}</p>${extra}<p><a href="/">Make your own with Decks</a></p><p class="c">Illustration by <a href="https://storyset.com" target="_blank" rel="noopener">Storyset</a></p></div><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch theme"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></body></html>`);
 };
 
 /* the same page for "no such deck" and "not yours": nothing here depends on whether the deck exists */
@@ -65,6 +65,7 @@ export default async function handler(req, res) {
       if (grant.dead) return linkGone(res, grant.dead);
       if (!role) return needAccess(res, id, user);
       if (grant.needGate) return gatePage(res, id, lt);
+      await markSeen(row, user);   // a signed-in invited person opened the page: their name may now be shown to the people who share it
       deck = viewerDeck(await deckJson(id), id);
       var general = row.general_access;
     } else {
@@ -107,7 +108,11 @@ export default async function handler(req, res) {
 <meta property="og:title" content="${esc(deck.title)}">
 <meta property="og:description" content="${esc(desc)}">
 <meta property="og:url" content="${esc(url)}">
-${img ? `<meta property="og:image" content="${esc(img)}">\n<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="675">\n<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:image" content="${esc(img)}">` : '<meta name="twitter:card" content="summary">'}
+<meta property="og:image" content="${esc(img || APP_URL() + '/og.png')}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="${img ? 675 : 630}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${esc(img || APP_URL() + '/og.png')}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/css/theme.css">

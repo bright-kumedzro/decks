@@ -118,7 +118,9 @@ a failed call) the 15 second window is the fallback. Restricted responses are `p
      (extra keys, names, colours, binary, > 1 KB, bad JSON) is dropped; a token bucket (25/s, burst 40) limits each connection and one that
      keeps sending garbage or flooding is closed (1008). The browser puts names in the page with `textContent` only. Presence that arrives
      from another instance is checked again with the same rules before it is used.
-     Co-editors see each other's address in the avatar tooltip (they can already see the member list).
+     Co-editors see each other's name and address in the avatar tooltip (they can already see the member list). The name is `users.name`, else a guess from the
+     address; a rename reaches live sessions within a minute at most (stream re-check ~25 s, other instances' name cache 60 s) and usually at once: `POST /api/auth/name`
+     publishes the `a` message on the decks the account has a stream on, which clears the name cache and re-checks the streams.
    - *Between instances* the only channel is Postgres LISTEN/NOTIFY on the direct connection (`DATABASE_URL_UNPOOLED`, used for nothing
      else), one channel per deck. Payloads are control messages (a new head position, "re-check access", an instance beacon, presence as
      connection id + account id + slide id + field + position), never document text, notes, email addresses, names or colours (the receiving
@@ -154,8 +156,8 @@ at sign-in until the address may sign in again, and cannot be added while it may
 key confusion) against Google's JWKS (cached by `kid`, honouring max-age, refetched once on an unknown `kid`), `iss` is one of
 `https://accounts.google.com` / `accounts.google.com`, `aud` is our client id, `exp`/`iat` within 60 s skew, `nonce` matches, and
 `email_verified === true`. The email is normalised like the email flow. Return-to is a same-site deck link (`/d/<id>` or `/e/<id>`)
-or nothing: never a URL. Nothing from Google is stored except the address (no tokens, no name, no picture; the access token in the
-token response is never read). Failures (cancelled consent, state mismatch, unverified email, bad token) show a friendly page with a
+or nothing: never a URL. Nothing from Google is stored except the address and the display name (`name`, else `given_name` + `family_name`), and the name only when it passes the same rule as a typed name
+(below) and the account has no confirmed name yet; no tokens, no picture, no other claim; the access token in the token response is never read. Failures (cancelled consent, state mismatch, unverified email, bad token) show a friendly page with a
 way back to email sign-in and log no token or address. The endpoints can only be moved by code that imports `__setGoogle()` (tests and
 the e2e run); no environment variable can point sign-in at another server.
 
@@ -274,7 +276,7 @@ present_started (presenting is client side). 24 months retention (cleanup); `use
 no title or name. `audit(req, {...})` never throws and never blocks (fire-and-forget with `waitUntil`, errors swallowed), `details` pass a per-action
 allow-list of enums, ids, booleans and small integers (a member is recorded by user id, never by address). Recorded: `auth.signin` (method),
 `auth.signin_limited` (which limit: email_request, code, code_daily, link, google, passkey), `auth.signout`, `auth.signout_all`, `auth.session_revoked`,
-`account.created`, `account.deleted`, `passkey.added/renamed/removed`, `deck.created/deleted/restored/renamed` (restored has no route yet), `share.general_changed`,
+`account.created`, `account.renamed` (source enum only, never the name), `account.deleted`, `passkey.added/renamed/removed`, `deck.created/deleted/restored/renamed` (restored has no route yet), `share.general_changed`,
 `share.member_invited/role_changed/removed`, `link.created/renamed/enabled/disabled/expiry_set/ask_email_changed/deleted`, `analytics.viewer_deleted`,
 `analytics.deleted_all`, `settings.notify_changed`, `settings.gate_changed`, `pro.joined`, `viewer.opted_out`. Reserved, not written yet: `admin.*` and `billing.*`.
 **Append-only is enforced by the database**: trigger `audit_guard` (BEFORE UPDATE OR DELETE, and `audit_notruncate` for TRUNCATE) raises `audit_log is append-only`.
@@ -300,6 +302,16 @@ link's gate cookie when the link asks for an email, so switching a gate on takes
 
 New secrets and settings: none (`OWNER_KEY` and `SESSION_SECRET` as before, see above). Needs the existing daily cleanup. Behind a CDN or WAF, add
 a rate rule on `POST /api/v` like the other endpoints; the database counters are the backstop.
+
+## Names (`users.name`, `users.name_set_at`)
+
+Accounts have a display name. **What a name may be** (`public/js/doc/name.js`, one validator used by every write path on the server and mirrored in the browser; the server never trusts the browser's check): NFC-normalised, whitespace collapsed, 1 to 50 graphemes and at most 80 code points (260 one-grapheme code points are refused as "long"), at most 6 words, only Unicode letters, combining marks, spaces and `. ' -` (U+2019 and U+02BC become `'`), every word starting with a letter, a `.` only after a word of up to 3 letters (Dr. Jr. St.) or in initials. Refused: digits, `@`, `://`, `www.`, domain-looking words, every default-ignorable or format character (zero width, bidi, joiners, soft hyphen, Hangul fillers U+3164/115F/1160/FFA0, U+034F, U+17B4/17B5), control, private use, unassigned, emoji, more than three combining marks in a row, modifier letters (except the Japanese/Chinese iteration and length marks), the look-alike letters U+A78F and U+01C0-01C3, a name with no visible letter, **mixed scripts** (one script per name; Han, Hiragana, Katakana, Hangul and Bopomofo count as one; Latin with its extension and IPA letters such as Ɛ Ɔ Ŋ is one script), and **reserved words** (whole word after folding case, accents and Cyrillic/Greek look-alikes: decks, support, security, admin, administrator, official, verify, verification, account, team, staff, helpdesk, moderator, noreply, google, resend, vercel; the list is `RESERVED` in name.js, a real surname clash is accepted collateral). Reason: names go into mail we send (the From display name `"<Name> via Decks" <our address>`, the subject and body of invitations, view notices, the passkey notice), so a name cannot carry a link, an address, an invisible padding, a brand or a look-alike of one. The From address is always ours and the name is double-quoted; if the mail provider refuses the sender name (a 4xx naming the from field) `sendMail` retries once with the default sender and logs the fact without the name. Every value is still escaped where printed and `sendMail` rejects control characters.
+**How a name is set:** Continue with Google (once, only while `name_set_at` is NULL, only when it validates); the sign-up step for a new account (`nameStep: 'required'` for 30 minutes after the account is made); a one-time card for
+older accounts (`'offer'`, "Not now" is remembered per device and account in localStorage); the account menu (any time). `POST /api/auth/name` is same-origin JSON, needs a session, validates first (a typo does not
+count) is limited to 30 attempts an hour (valid or not) and 10 saved changes a day per account. Audit `account.renamed` and event `name_set` carry only the source (google, signup, prompt, menu).
+**Who sees it:** people who share a deck with you (Share list, presence, the analytics visit list for invited signed-in viewers, with the email beneath), and the people in emails you trigger. Never on public `/d/` pages,
+never for anonymous viewers. **No lookup oracle:** an invited person's name is returned by the member list only after they have opened the deck (`deck_members.seen_at`, set once by `markSeen`, called only when the /d/ page is rendered for the signed-in member or the editor loads `GET /api/decks/:id`; images, view tracking, the stream and re-checks never set it), so typing an address into Share
+cannot be used to find out whether it has an account or what its name is; pending invites show the email only. Deleting an account deletes the row, so the name goes with it (the audit rows never held it).
 
 ## Known limits and things to look at
 

@@ -87,12 +87,13 @@ export async function openShare({ id, title, role, toast, onClose }) {
 
   /* ---- who has access ---- */
   function drawPeople() {
-    const rows = [el('li', { class: 'person owner' }, avatar(state.owner, 32), el('span', { class: 'pe' }, el('b', { text: state.owner }), el('span', { class: 'muted small', text: state.owner === account.email ? 'You' : 'Owner' })), el('span', { class: 'role-fixed', text: 'Owner' }))];
+    const mine = state.owner === account.email, oName = mine ? account.nameSet ? account.name : '' : state.ownerName || '';
+    const rows = [el('li', { class: 'person owner' }, avatar(state.owner, 32, oName), el('span', { class: 'pe' }, el('b', {}, oName || state.owner, oName && mine ? el('span', { class: 'you', text: ' (you)' }) : null), el('span', { class: 'muted small', text: oName ? state.owner : mine ? 'You' : 'Owner' })), el('span', { class: 'role-fixed', text: 'Owner' }))];
     for (const m of state.members) {
       const right = isOwner
         ? (() => { const s = createSelect({ options: [...ROLE_OPTS, { value: 'remove', label: 'Remove access' }], value: m.role, label: `Access for ${m.email}`, className: 'sm', onChange: (v) => change(m, v) }); return s.el; })()
         : el('span', { class: 'role-fixed', text: m.role === 'edit' ? 'Can edit' : 'Can view' });
-      rows.push(el('li', { class: 'person', 'data-email': m.email }, avatar(m.email, 32), el('span', { class: 'pe' }, el('b', { text: m.email })), right));
+      rows.push(el('li', { class: 'person', 'data-email': m.email }, avatar(m.email, 32, m.name), el('span', { class: 'pe' }, el('b', { text: m.name || m.email }), m.name ? el('span', { class: 'muted small', text: m.email }) : null), right));
     }
     people.replaceChildren(...rows);
   }
@@ -136,7 +137,7 @@ export async function openShare({ id, title, role, toast, onClose }) {
   d.showModal();
   try {
     const r = await api('GET', `/api/decks/${id}/members`);
-    state = { owner: r.owner, general: r.general, members: r.members };
+    state = { owner: r.owner, ownerName: r.ownerName || '', general: r.general, members: r.members };
   } catch (e) { msg.className = 'err small'; msg.textContent = 'Could not load who has access.'; }
   drawPeople(); drawGeneral(); paintLinkNote(); links?.load();
   const gen = generalBox; new MutationObserver(paintLinkNote).observe(gen, { childList: true });

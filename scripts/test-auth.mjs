@@ -108,8 +108,8 @@ try {
     ok(user.email === 'owner@example.com' && user.owner === true, 'the email is lowercased like the email flow and the owner powers apply');
     ok(g.lastTokenBody.grant_type === 'authorization_code' && g.lastTokenBody.redirect_uri === `${URL0}/api/auth/google/callback` && /^[\w-]{43}$/.test(g.lastTokenBody.code_verifier) && g.lastTokenBody.client_secret === 'test-secret', 'the code is exchanged server to server with the PKCE verifier and the secret');
     const rows = await sql`SELECT * FROM users WHERE email = 'owner@example.com'`;
-    ok(Object.keys(rows[0]).sort().join() === 'created_at,email,id,legacy_checked_at', 'the account holds nothing from Google beyond the email');
-    ok(!(await sql`SELECT column_name FROM information_schema.columns WHERE table_name IN ('users','sessions') AND column_name ~ '(picture|name|google|access|refresh|id_token)'`).length, 'no column for Google tokens, names or pictures');
+    ok(Object.keys(rows[0]).sort().join() === 'created_at,email,id,legacy_checked_at,name,name_set_at' && rows[0].name === null, 'the account holds nothing from Google beyond the email (and a name only when Google sent a usable one)');
+    ok(!(await sql`SELECT column_name FROM information_schema.columns WHERE table_name IN ('users','sessions') AND column_name ~ '(picture|google|access|refresh|id_token)'`).length, 'no column for Google tokens or pictures');
     await full({ email: 'owner@example.com' }); await full({ email: 'owner@example.com' });
     ok(g.jwksHits === 1, "Google's signing keys are fetched once and cached by kid (" + g.jwksHits + ' fetch for three sign-ins)');
     const n = await full({ email: 'owner@example.com' }, { next: '/e/AAAAAAAAAAAAAAAA' });

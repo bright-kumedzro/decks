@@ -61,7 +61,7 @@ export async function cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev
   const cloudId = await A.evaluate(() => window.__editor.cloud.id);
   ok(await waitFor(() => A.$eval('#saved', (s) => s.dataset.state === 'saved' && /^(Saved|Live)$/.test(s.textContent))), 'the save status says "Saved" (or "Live" once the stream to other editors is up)');
   ok(await A.evaluate(() => window.__editor.deck.title) === localTitle && await A.evaluate(() => window.__editor.deck.slides.length) === nSlides, `it is the same deck (${nSlides} slides, "${localTitle}")`);
-  ok(await A.$eval('#btn-acct', (b) => b.title === 'bright@example.com') && !(await A.$('#btn-signin')), 'the top bar shows the account avatar, not Sign in');
+  ok(await A.$eval('#btn-acct', (b) => b.title.endsWith('bright@example.com')) && !(await A.$('#btn-signin')), 'the top bar shows the account avatar, not Sign in');
   const localLeft = await A.evaluate(async () => { const { store } = await import('/js/editor/store.js'); return (await store.listDecks()).length; });
   ok(localLeft === 0, 'the local copy moved into the account (none left on this device)');
   const row = (await dev.sql`SELECT general_access, slide_count FROM decks WHERE id = ${cloudId}`)[0];
@@ -175,7 +175,7 @@ export async function cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev
   await shot(A, 'C-share-adding-1440-light');
   await A.focus('#sh-role'); await A.keyboard.press('Enter'); await A.keyboard.press('Enter');   // Can view stays
   await A.click('#sh-send'); await A.waitForFunction(() => document.querySelectorAll('#sh-people .person').length === 3);
-  ok(await A.$$eval('#sh-people .person', (p) => p.map((x) => x.querySelector('b').textContent).join()) === 'bright@example.com,viewer@example.com,editor@example.com', 'the member list shows the owner and both people');
+  ok(await A.$$eval('#sh-people .person', (p) => p.map((x) => x.dataset.email || x.querySelector('.small')?.textContent || x.querySelector('b').textContent).join()) === 'bright@example.com,viewer@example.com,editor@example.com', 'the member list shows the owner and both people');
   // make the second one an editor with the keyboard on the row's dropdown
   await A.evaluate(() => document.querySelector('#sh-people .person[data-email="editor@example.com"] .sel-btn').focus());
   await A.keyboard.press('Enter'); await A.keyboard.press('ArrowDown'); await A.keyboard.press('Enter');

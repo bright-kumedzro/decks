@@ -14,6 +14,7 @@ import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
 import { focusSuite } from './e2e-focus.mjs';
 import { passkeySuite } from './e2e-passkeys.mjs';
 import { analyticsSuite } from './e2e-analytics.mjs';
+import { namesSuite } from './e2e-names.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(resolve(root, '../holeshot/package.json'));
@@ -30,7 +31,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = async (page, name) => { await page.screenshot({ path: resolve(SHOTS, name + '.png') }); console.log('  shot', name); };
 
 const PORT = +process.env.E2E_PORT || 3111, URL0 = `http://localhost:${PORT}`;
-const dev = await startDev({ port: PORT, quiet: true, env: { ALLOWED_OWNERS: 'bright@example.com', GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret' } });
+const dev = await startDev({ port: PORT, quiet: true, env: { ALLOWED_OWNERS: 'bright@example.com,ama.mensah@example.com,kwame.owusu@example.com,old.account@example.com,second.editor@example.com', GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret' } });
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', protocolTimeout: 240000,
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--autoplay-policy=no-user-gesture-required'],
@@ -41,6 +42,9 @@ async function newPage(opts = {}) {
   const page = await ctx.newPage();
   await page.setViewport({ width: 1440, height: 900, ...(opts.viewport || {}) });
   if (opts.reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  /* a brand-new account is asked what to call it before anything else (the sign-up step). Flows that are about something else confirm it
+     for themselves, the way a person would (Continue). The names suite opts out and drives the step itself. */
+  if (!opts.noAutoName) await page.evaluateOnNewDocument(() => { setInterval(() => { const d = document.getElementById('dlg-name-required'), b = document.getElementById('nm-save'); if (!d?.open || !b || b.disabled) return; const i = document.getElementById('nm-input'); if (!i.value.trim()) { i.value = 'Test Person'; i.dispatchEvent(new Event('input', { bubbles: true })); } b.click(); }, 250); });
   page.on('request', (r) => { try { const u = new URL(r.url()); if (!/^(localhost|127.0.0.1|fonts.googleapis.com|fonts.gstatic.com)$/.test(u.hostname) && /^https?:$/.test(u.protocol)) outside.add(u.origin); } catch {} });
   page.on('pageerror', (e) => { logs.push('pageerror: ' + e.message); console.log('  [pageerror]', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { logs.push('console: ' + m.text()); console.log('  [console.error]', m.text().slice(0, 200)); } });
@@ -426,6 +430,7 @@ try {
 
   /* ---------------- viewer analytics, links, gate, privacy ---------------- */
   if (want('analytics') || !only) await analyticsSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
+  if (want('names') || !only) await namesSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
 
   /* ---------------- the eight newer focus kinds ---------------- */
   if (want('focus') || !only) await focusSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });

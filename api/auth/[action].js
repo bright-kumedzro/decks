@@ -4,6 +4,7 @@
      code:    POST {email, code}       sign in with the code (5 attempts, 10 minutes; only from the browser that asked: pre-auth cookie)
      verify:  POST {token}             sign in with the link (GET only forwards to /signin: mail scanners prefetch links)
      logout:  POST {everywhere?}       revokes this session (or every session)
+     name:    POST {name, source?}      saves the signed-in person's display name (10 changes a day); { ok, name } or 400 { error: 'name', reason }
      google:  GET ?next=               starts Continue with Google (the return is api/auth/google/callback.js); 404 until GOOGLE_CLIENT_ID and _SECRET are set
    Responses never reveal whether an email is allowed, how long it took, or which settings are missing. */
 import { waitUntil } from '@vercel/functions';
@@ -17,6 +18,9 @@ import { limit, peek } from '../../lib/limits.js';
 import { beginSession } from '../../lib/signin.js';
 import { audit } from '../../lib/audit.js';
 import { googleConfigured, googleStart } from '../../lib/google.js';
+import { saveName, nameStep, guessName, NAME_CHANGES_PER_DAY } from '../../lib/names.js';
+import { cleanName } from '../../public/js/doc/name.js';
+import { nameFor } from '../../public/js/doc/people.js';
 const DAY = 86400_000;
 import { normEmail, limitKey, validEmail, canSignIn, startLogin, redeemLink, redeemCode, clearCookie, currentUser, revokeSession, newNonce, preCookie, readPre, signupOpen, ownerList, TOKEN_MINUTES } from '../../lib/auth.js';
 
@@ -43,6 +47,7 @@ export default async function handler(req, res) {
     if (action === 'verify') return await verify(req, res);
     if (action === 'logout') return await logout(req, res);
     if (action === 'google') return await google(req, res);
+    if (action === 'name') return await name(req, res);
     return json(res, 404, { error: 'not found' });
   } catch (e) {
     console.error('auth error', e?.code || e?.message || 'unknown');   // no emails, codes or tokens in logs
@@ -54,7 +59,8 @@ async function me(req, res) {
   const missing = missingConfig();
   if (missing.length) { logMissing(missing); return json(res, 200, { configured: false, email: null }); }
   const u = await currentUser(req);
-  return json(res, 200, { configured: true, email: u?.email || null, owner: !!u?.owner, google: googleConfigured() });
+  // `name`: what others see (the chosen name, else the guess from the address); `nameSet`: the person has confirmed one; `nameStep`: 'required' | 'offer' | null (lib/names.js)
+  return json(res, 200, { configured: true, email: u?.email || null, owner: !!u?.owner, google: googleConfigured(), ...(u ? { name: nameFor(u.email, u.name), nameSet: !!u.nameSetAt, nameStep: nameStep(u), guess: guessName(u.email) } : {}) });
 }
 
 async function request(req, res) {
@@ -121,6 +127,27 @@ async function verify(req, res) {
   const who = await redeemLink(String(readBody(req, 700)?.token || ''));   // single use: the first request to flip used_at wins
   if (!who) return json(res, 400, { error: 'link' });
   return finish(req, res, who);
+}
+
+async function name(req, res) {
+  if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+  if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
+  if (missingConfig().length) return json(res, 503, { error: 'unavailable' });
+  const u = await currentUser(req);
+  if (!u) return json(res, 401, { error: 'Sign in to continue.' });
+  if (!(await limit('nma:' + u.id, 30, 3600_000))) return json(res, 429, { error: 'Too many tries. Wait a little and try again.' });   // attempts of any kind, valid or not
+  const b = readBody(req, 1000);
+  const v = cleanName(b?.name);
+  if (!v.ok) return json(res, 400, { error: 'name', reason: v.reason });   // a typo does not use up the day's changes
+  if (!(await limit('nm:' + u.id, NAME_CHANGES_PER_DAY, DAY))) return json(res, 429, { error: 'You changed your name a lot today. Try again tomorrow.' });
+  const r = await saveName(u.id, b?.name, b?.source, { req });
+  if (!r.ok) return json(res, 400, { error: 'name', reason: r.reason });
+  // live editors in the decks this account has a stream on pick the new name up now, not at their next check
+  try {
+    const q = await db();
+    for (const x of await q`SELECT DISTINCT deck_id FROM stream_conns WHERE user_id = ${u.id}::uuid AND expires_at > now() LIMIT 20`) await tell(x.deck_id, { t: 'a' });
+  } catch (e) { console.error('name notify error', e?.message); }
+  return json(res, 200, { ok: true, name: r.name });
 }
 
 async function logout(req, res) {

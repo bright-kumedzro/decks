@@ -755,3 +755,23 @@ body[data-mode='home'] .top .actions, body[data-mode='analytics'] .top .actions 
 
 /* Home and Analytics: the header stays on one line at phone width (the editor's full-width actions row is for the editor only) */
 @media (max-width: 900px) { body[data-mode='home'] .top .actions, body[data-mode='analytics'] .top .actions { width: auto; margin-left: auto; flex: 0 0 auto; } }
+
+/* ---- Names: the sign-up step, the one-time card, the account-menu dialog; name + email in Share and Analytics ---- */
+.name-form { display: grid; gap: 8px; }
+.name-form .name-input { height: 46px; }
+.name-form .name-input[aria-invalid='true'] { border-color: var(--danger); }
+.name-form .name-err { min-height: 0; margin: 0; }
+.name-form .dlg-actions { margin-top: 8px; }
+.name-dlg p { margin: 0 0 12px; }
+.name-offer .name-form { grid-column: 2; }
+.name-offer .name-form .field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.name-offer .name-form .name-input { height: 40px; }
+.name-offer .name-form .name-err { min-height: 0; }
+@media (max-width: 520px) { .name-offer .name-form { grid-column: 1; } }
+.person .pe .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-nm { display: inline-grid; min-width: 0; }
+.an-nm small.an-em, p.an-em { font-size: 12px; color: var(--soft); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.name-offer .name-form .pk-acts { grid-column: auto; margin-top: 4px; }
+.person .pe b .you { color: var(--soft); font-weight: 500; }
+.name-offer .pk-badge { background: none; width: 40px; height: 40px; border-radius: 0; }
+.name-offer .name-form .field > span + input { margin: 0; }

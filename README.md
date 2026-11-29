@@ -123,6 +123,7 @@ How it fits together:
 - **Confirmations** use one styled dialog (`js/ui/confirm.js`); there is no native `alert`, `confirm` or `prompt` anywhere (a test checks).
 - **Sync states**: network failure = "Offline"; a 5xx = "Couldn't save to your account, retrying" with Details and exponential backoff; a 4xx = the server's own message.
 - **Same account in two windows** shows as "You · other window" (dashed, not counted as a person).
+- **Names**: accounts have a display name (`users.name`, rules in `public/js/doc/name.js`, server and browser share them). It comes from Continue with Google, the one-step "What should we call you?" after a new account is made, a one-time card for older accounts, or the account menu ("Your name…", 10 changes a day). Presence, Share, Analytics (invited viewers) and the emails use it, falling back to a guess from the address; it is never shown on public deck pages. Details in SECURITY.md ("Names").
 - Tests: `node scripts/test-batch.mjs` (unit), `node scripts/e2e.mjs batch` (Chrome), `node scripts/e2e-owner-pdf.mjs` (local only, a real 75-page PDF; skipped when the file is missing).
 
 ## Deck format

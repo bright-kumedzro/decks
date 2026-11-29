@@ -240,7 +240,7 @@ try {
     await members(owner, id, ['vv@example.com'], 'view', { notify: false });
     ok(dev.mails.length === n2, '"Notify people" off sends nothing');
     await members(owner, id, ['vv2@example.com'], 'view');
-    ok(/shared a deck with you/.test(dev.mails.at(-1).subject) && /\/d\//.test(dev.mails.at(-1).text), 'a viewer invite says "shared", linking to the viewer');
+    ok(/invited you to view/.test(dev.mails.at(-1).subject) && /\/d\//.test(dev.mails.at(-1).text), 'a viewer invite says "invited you to view", linking to the viewer');
     const vv = await login('vv@example.com');
     ok(vv && (await get(vv, `/d/${id}`)).status === 200 && (await call(vv, 'POST', `/api/decks/${id}/updates`, c.update())).status === 403, 'the viewer opens it and cannot edit');
     // change role to edit
@@ -408,7 +408,7 @@ try {
     ok(/private, no-store/.test(mine.headers.get('cache-control')) && /class="dk-edit btn sm" href="\/e\//.test(mh), 'the owner gets an Edit link, and that page is never cached');
     await call(owner, 'PATCH', `/api/decks/${id}`, { general: 'restricted' });
     const rr = await get(null, `/d/${id}`); const hh = await rr.text();
-    ok(rr.status === 404 && /You need access/.test(hh) && !/Test deck/.test(hh) && /no-store/.test(rr.headers.get('cache-control')) && !/og:image/.test(hh), 'switching back to Restricted: anonymous get "You need access", nothing cached, no preview image');
+    ok(rr.status === 404 && /You need access/.test(hh) && !/Test deck/.test(hh) && /no-store/.test(rr.headers.get('cache-control')) && !/\/api\/a\//.test(hh) && /og:image" content="[^"]*\/og\.png"/.test(hh), 'switching back to Restricted: anonymous get "You need access", nothing cached, no deck image (only the generic Decks card)');
     ok((await get(null, `/d/${id}?x=1`).then((x) => x.url)).endsWith(`/d/${id}`), 'query strings are ignored (redirected)');
     const csp = (await get(null, `/d/${id}`)).headers.get('content-security-policy');
     ok(/script-src 'self';/.test(csp) && /frame-ancestors 'none'/.test(csp), 'the viewer CSP allows only same-origin scripts');

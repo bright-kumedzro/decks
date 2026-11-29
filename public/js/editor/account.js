@@ -2,7 +2,7 @@
    Sign-in is Continue with Google, a passkey, or an emailed 6-digit code (typed into the dialog, in the tab you are in) or an emailed link (opened anywhere: this tab
    hears about it through BroadcastChannel, a storage event, or a short poll, then carries on by itself). No password. */
 import { authSync } from '../authsync.js';
-import { avatarColor, initialOf } from '../doc/people.js';
+import { avatarColor, initialOf, initialsFor } from '../doc/people.js';
 import { passkeysSupported, conditionalSupported, signInWithPasskey } from '../passkeys.js';
 export { avatarColor, initialOf };
 
@@ -26,24 +26,27 @@ export async function api(method, path, body, headers = {}) {
   return j;
 }
 
-export const account = { email: null, owner: false, configured: true, known: false, google: false };
+/* name: what others see (the chosen name, else a guess from the address); nameSet: the person confirmed one; nameStep: 'required' | 'offer' | null (lib/names.js); guess: the prefill */
+export const account = { email: null, owner: false, configured: true, known: false, google: false, name: '', nameSet: false, nameStep: null, guess: '' };
 const listeners = new Set();
 export const onAccount = (f) => { listeners.add(f); return () => listeners.delete(f); };
 export async function refreshAccount() {
   try {
     const m = await api('GET', '/api/auth/me');
     account.email = m.email || null; account.owner = !!m.owner; account.configured = m.configured !== false; account.google = !!m.google; account.known = true;
+    account.name = m.name || ''; account.nameSet = !!m.nameSet; account.nameStep = m.nameStep || null; account.guess = m.guess || '';
     try { if (account.email) localStorage.setItem('decks:me', account.email); else localStorage.removeItem('decks:me'); } catch {}
   } catch {
     // server unreachable: keep working as whoever we were last time (the server still decides what is allowed)
     let last = null; try { last = localStorage.getItem('decks:me'); } catch {}
-    account.email = last; account.owner = !!last; account.known = false;
+    account.email = last; account.owner = !!last; account.known = false; account.nameStep = null;
   }
   listeners.forEach((f) => f(account));
   return account;
 }
 export const maskEmail = (e) => { const [l, d] = String(e).split('@'); return `${[...l][0] || ''}•••@${d}`; };
-export const avatar = (email, size = 28) => el('span', { class: 'av', style: `width:${size}px;height:${size}px;background:${avatarColor(email)};font-size:${Math.round(size * 0.46)}px`, 'aria-hidden': 'true', text: initialOf(email) });
+/* the round avatar: up to two initials of the name, the first letter of the address without one */
+export const avatar = (email, size = 28, name = '') => { const t = initialsFor(email, name); return el('span', { class: 'av', style: `width:${size}px;height:${size}px;background:${avatarColor(email)};font-size:${Math.round(size * (t.length > 1 ? 0.38 : 0.46))}px`, 'aria-hidden': 'true', text: t }); };
 
 /* ---------------- the sign-in dialog ---------------- */
 let dlg = null;
@@ -152,6 +155,6 @@ export function paintAccountButton(host, { onSignIn, onMenu }) {
     host.append(el('button', { class: 'btn', type: 'button', id: 'btn-signin', text: 'Sign in', onclick: onSignIn }));
     return;
   }
-  const b = el('button', { class: 'avbtn', type: 'button', id: 'btn-acct', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Account: ${account.email}`, title: account.email, onclick: (e) => onMenu(e.currentTarget) }, avatar(account.email, 34));
+  const b = el('button', { class: 'avbtn', type: 'button', id: 'btn-acct', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Account: ${account.nameSet ? account.name + ', ' : ''}${account.email}`, title: account.nameSet ? `${account.name} · ${account.email}` : account.email, onclick: (e) => onMenu(e.currentTarget) }, avatar(account.email, 34, account.nameSet ? account.name : ''));
   host.append(b);
 }

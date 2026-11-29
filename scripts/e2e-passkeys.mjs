@@ -13,7 +13,7 @@ export async function passkeySuite({ browser, newPage, shot, ok, sleep, ready, d
   const click = async (page, sel) => { await page.waitForSelector(sel, { visible: true }); await page.click(sel); };
   const both = async (page, name) => { await scheme(page, 'light'); await sleep(700); await shot(page, name + '-light'); await scheme(page, 'dark'); await sleep(700); await shot(page, name + '-dark'); await scheme(page, 'light'); };
   const menuItem = async (page, re) => { await click(page, '#btn-acct'); await page.waitForSelector('.menu [role=menuitem]'); await page.evaluate((s) => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => new RegExp(s).test(b.textContent.trim())).click(), re.source); };
-  const signedInAs = () => page0.$eval('#btn-acct', (b, e) => b.title === e, EMAIL).catch(() => false);
+  const signedInAs = () => page0.$eval('#btn-acct', (b, e) => b.title.endsWith(e), EMAIL).catch(() => false);
   /* an older session (the passkey outlives the session that adds it): Add asks the person to confirm it is them first */
   const confirmItsYou = async (page, tag) => {
     await dev.sql`UPDATE sessions SET created_at = now() - interval '2 hours'`;

@@ -91,7 +91,7 @@ export async function renderAnalytics({ root, id, title, role, go, toast, onShar
   }
   function visitRow(v) {
     const open = () => timeline(v.id);
-    const name = el('button', { class: 'an-who', type: 'button', onclick: open, 'aria-label': `Open the visit by ${v.label}` }, el('b', { text: v.label }), v.kind === 'entered' ? el('span', { class: 'an-tag', text: 'entered email' }) : v.kind === 'account' ? el('span', { class: 'an-tag', text: 'invited' }) : null);
+    const name = el('button', { class: 'an-who', type: 'button', onclick: open, 'aria-label': `Open the visit by ${v.label}${v.email ? ' (' + v.email + ')' : ''}` }, el('span', { class: 'an-nm' }, el('b', { text: v.label }), v.email ? el('small', { class: 'an-em', text: v.email }) : null), v.kind === 'entered' ? el('span', { class: 'an-tag', text: 'entered email' }) : v.kind === 'account' ? el('span', { class: 'an-tag', text: 'invited' }) : null);
     return el('tr', { class: 'an-row', 'data-id': v.id }, el('td', { 'data-l': 'Viewer' }, name), el('td', { 'data-l': 'Link', text: v.link || 'Anyone with the link' }), el('td', { 'data-l': 'Country', text: place(v.country) }),
       el('td', { 'data-l': 'Device', text: DEVICES[v.device] || '' }), el('td', { 'data-l': 'When', text: ago(Date.parse(v.at)) }), el('td', { 'data-l': 'Time', text: dur(v.ms) }), el('td', { 'data-l': 'Got to', text: `${v.reached} of ${v.of}` }));
   }
@@ -118,7 +118,7 @@ export async function renderAnalytics({ root, id, title, role, go, toast, onShar
       if (!(await confirmDialog({ title: `Delete data for ${v.label}?`, message: 'All visits from this browser on this deck are removed.', confirm: 'Delete' }))) return;
       try { await api('DELETE', `/api/decks/${id}/analytics/viewer/${v.viewer}`); d.close(); toast?.('Viewer data deleted'); load(); } catch { toast?.('Could not delete.'); }
     } }) : null, el('button', { class: 'btn primary', type: 'button', id: 'anv-close', text: 'Close', onclick: () => d.close() }));
-    d.append(el('h2', { id: 'anv-h', text: v.label }), el('p', { class: 'muted small', text: meta }), steps, acts);
+    d.append(el('h2', { id: 'anv-h', text: v.label }), v.email ? el('p', { class: 'muted small an-em', text: v.email }) : null, el('p', { class: 'muted small', text: meta }), steps, acts);
     d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
   }
   await load();
