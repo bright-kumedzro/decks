@@ -49,15 +49,24 @@ Rewrites in `vercel.json`: `/api/decks/:path*` to `/api/decks?__path=`, `/d/:id`
 | `INVITEES_MAY_SIGN_IN` | On unless set to `0`: an address with a deck invite may sign in even if not on `ALLOWED_OWNERS`; it can open what was shared with it, and cannot create decks. |
 | `SIGNUP` | `open` lets any address that can receive email sign in and own decks. Off unless you set exactly that. |
 | `RESEND_API_KEY` | Emails the sign-in code and link, and invites |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: "Continue with Google". Until **both** are set the button is hidden and the routes answer 404. See *Google Cloud setup* below. |
 | `APP_URL` | e.g. `https://decks.brightkumedzro.com`. **Set it per environment**: used in emails and links. |
 | `CRON_SECRET` | 16+ characters; the daily cleanup refuses without it. |
 | `FROM_NOREPLY`, `BLOB_BASE_URL` | Optional overrides |
 
 If the database, the private store or the mailer is missing, sign-in says only that it is not set up (the server log names what is missing, never the values), and everything on the device still works.
 
+### Google Cloud setup ("Continue with Google")
+
+1. Google Cloud console > APIs & Services > OAuth consent screen: app name Decks, scopes `openid`, `email`, `profile` (nothing sensitive).
+2. Credentials > Create credentials > OAuth client ID > **Web application**.
+3. **Authorized JavaScript origins**: `https://decks.brightkumedzro.com`
+4. **Authorized redirect URIs** (exactly): `https://decks.brightkumedzro.com/api/auth/google/callback` (it is `${APP_URL}/api/auth/google/callback`; add the preview or localhost URL for other environments).
+5. Put the client id and secret in `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and redeploy. Passkeys need no setup: the relying party is the host of `APP_URL`.
+
 ### Data model (Postgres)
 
-`users`; `sessions` (SHA-256 of the cookie token, revocable); `login_tokens` (one row per sign-in email: HMAC of the code, attempts, expiry); `decks` (id = 96 random bits, owner, title/cover/slide count/referenced images/list preview mirrored from the document, `head_seq` = the log position the compare-and-append moves, `general_access` restricted | link_view, soft delete); `deck_members` (deck, email, nullable user_id until they sign in, role view | edit); `deck_updates` (n = position in the deck's log, handed out under the deck row's lock; Yjs update, user) and `deck_snapshots` (compaction: every 200 updates or 1 MB the log is folded into a snapshot and the folded updates are deleted); `rate_limits` (fixed-window counters shared by all instances, hashed keys). Changes from the first sketch: `decks.cover`, `title` and `slide_count` are mirrored for the home grid; one `login_tokens` table covers both the link and the code (the link names the row, the code is checked against it); sessions use a random token rather than a signed cookie so they can be revoked one by one.
+`users`; `sessions` (SHA-256 of the cookie token, revocable); `login_tokens` (one row per sign-in email: HMAC of the code, attempts, expiry); `decks` (id = 96 random bits, owner, title/cover/slide count/referenced images/list preview mirrored from the document, `head_seq` = the log position the compare-and-append moves, `general_access` restricted | link_view, soft delete); `deck_members` (deck, email, nullable user_id until they sign in, role view | edit); `deck_updates` (n = position in the deck's log, handed out under the deck row's lock; Yjs update, user) and `deck_snapshots` (compaction: every 200 updates or 1 MB the log is folded into a snapshot and the folded updates are deleted); `passkeys` (one row per WebAuthn credential: public key, counter, name; deleted with the account); `auth_challenges` (single-use WebAuthn challenges and used Google states, hashed, minutes-long); `rate_limits` (fixed-window counters shared by all instances, hashed keys). Changes from the first sketch: `decks.cover`, `title` and `slide_count` are mirrored for the home grid; one `login_tokens` table covers both the link and the code (the link names the row, the code is checked against it); sessions use a random token rather than a signed cookie so they can be revoked one by one.
 
 ### Images
 
@@ -146,6 +155,7 @@ Slides stay on the device until you sign in; after that they are stored in your 
 ## Sign-in and sharing flow
 
 - **Sign-in**: the dialog emails a 6-digit code and a link. Type the code in the dialog (only in the browser that asked for it: a short-lived cookie binds it; 5 wrong attempts, 10 minutes), or open the link anywhere: the sign-in page shows who it signs in as (`a•••@domain`) before the button works, then tells the waiting tab by BroadcastChannel (`storage` event and a 3 s poll as fallbacks). Local decks move into the account at sign-in; a deck that was published before keeps its `/d/<id>` link.
+- **Other ways in**: "Continue with Google" (when configured) and "Sign in with a passkey" sit above the email form; both go through the same allow-list and invite rule as the code. After any sign-in a one-time, non-blocking offer suggests adding a passkey ("Not now" is remembered on that device); the account menu's *Passkeys* dialog adds, renames and removes them. Details in SECURITY.md.
 - **Share** (one button, no publish step): people (chips, paste lists, *Can view* / *Can edit*, optional note, "Notify people"), a member list with role change and "Remove access", and General access (*Restricted* or *Anyone with the link can view*). Copy link always works; with Restricted it works only for people who have access. Editors see the dialog read-only. Invitees sign in with the invited address (the "Shared with me" tab lists their decks). Viewers see changes on their next load.
 - **Emails** (`lib/emails.js`): the sign-in email leads with the code; the invite says "shared" or "invited you to edit" with the sender, optional note and a deck card (the cover only for open-link decks, since a private image cannot go in an email). There is no "your deck is live" email: sharing is not a publish step any more, so nothing happens that deserves one.
 

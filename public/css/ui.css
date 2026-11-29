@@ -631,3 +631,46 @@ body[data-mode='home'] .top .actions { margin-left: auto; }
 .pc.self { opacity: .7; } .pc.self .pc-l { background: transparent; color: var(--pc); border: 1px dashed var(--pc); }
 .peer-chip.self { background: var(--bg); color: var(--pc); border: 1px dashed var(--pc); }
 .peer-self.peer-ring { outline-style: dashed; }
+
+/* ---- Sign-in methods and passkeys ---- */
+.si-methods { display: grid; gap: 10px; margin: 16px 0 0; }
+/* Google's button, per their branding guidelines: white with a grey outline in light, #131314 in dark, the four-colour G, "Continue with Google" */
+.gbtn { display: flex; align-items: center; justify-content: center; gap: 10px; height: 48px; padding: 0 16px; border-radius: 999px; border: 1px solid #747775; background: #fff; color: #1f1f1f; font-family: inherit; font-weight: 500; font-size: 15px; line-height: 1; text-decoration: none; cursor: pointer; transition: background .15s, box-shadow .15s; }
+.gbtn:hover { background: #f6f6f6; box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
+.gbtn:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.gbtn img { width: 18px; height: 18px; flex: none; display: block; }
+:root[data-theme='dark'] .gbtn { background: #131314; border-color: #8e918f; color: #e3e3e3; }
+:root[data-theme='dark'] .gbtn:hover { background: #1f1f20; box-shadow: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .gbtn { background: #131314; border-color: #8e918f; color: #e3e3e3; }
+  :root:not([data-theme='light']) .gbtn:hover { background: #1f1f20; box-shadow: none; }
+}
+.si-methods .btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px; font-size: 15px; height: 48px; }
+.pk-ic { width: 18px; height: 18px; flex: none; background: currentColor; -webkit-mask: url(/img/passkey.svg) center / contain no-repeat; mask: url(/img/passkey.svg) center / contain no-repeat; }
+.si-or { display: flex; align-items: center; gap: 12px; color: var(--soft); font-size: 13px; font-weight: 600; margin: 18px 0 14px; }
+.si-or::before, .si-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+#dlg-signin .si-form { margin: 0; }
+#dlg-signin .si-form .dlg-actions { margin-top: 12px; }
+#dlg-signin .si-form .btn.primary { width: 100%; height: 46px; }
+
+/* the passkey offer after sign-in: a quiet card at the bottom, not a dialog; nothing waits on it */
+.pk-offer { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 240; width: min(520px, calc(100vw - 32px)); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; align-items: center; background: var(--dlg); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 20px; padding: 16px 18px; box-shadow: var(--shadow); }
+.pk-offer .pk-badge { grid-row: span 2; width: 40px; height: 40px; border-radius: 12px; background: var(--tint); color: var(--accent-text); display: grid; place-items: center; }
+.pk-offer .pk-badge .pk-ic { width: 20px; height: 20px; }
+.pk-offer h3 { margin: 0; font-size: 15px; letter-spacing: -.01em; }
+.pk-offer p { margin: 0; color: var(--soft); font-size: 13px; }
+.pk-offer .pk-acts { grid-column: 2; display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.pk-offer .err { min-height: 0; }
+@media (max-width: 520px) { .pk-offer { bottom: 12px; grid-template-columns: minmax(0, 1fr); } .pk-offer .pk-badge { display: none; } .pk-offer .pk-acts { grid-column: 1; } .pk-offer .pk-acts .btn { flex: 1 1 0; } }
+@media (prefers-reduced-motion: no-preference) { .pk-offer { animation: pk-in .25s ease-out; } @keyframes pk-in { from { opacity: 0; transform: translate(-50%, 12px); } } }
+
+/* the passkeys list in the account menu's dialog */
+.pk-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
+.pk-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; background: var(--surface); }
+.pk-item .pk-ic { width: 20px; height: 20px; color: var(--accent-text); }
+.pk-name { font-weight: 600; overflow-wrap: anywhere; } .pk-meta { color: var(--soft); font-size: 12.5px; }
+.pk-item .pk-acts { display: flex; gap: 6px; align-items: center; }
+.pk-item .field { grid-column: 2 / -1; }
+.pk-empty { margin: 14px 0 0; }
+.pk-item.blocked .pk-meta { color: var(--danger); }
+@media (max-width: 520px) { .pk-item { grid-template-columns: auto minmax(0, 1fr); } .pk-item .pk-acts { grid-column: 1 / -1; justify-content: flex-end; } }

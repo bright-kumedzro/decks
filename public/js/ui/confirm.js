@@ -1,9 +1,10 @@
 /* One styled confirmation for the whole app (there is no window.confirm / alert / prompt anywhere: a test checks).
-   confirmDialog({ title, message, confirm: 'Delete deck', cancel?: 'Cancel', danger?: true }) -> Promise<boolean>
+   confirmDialog({ title, message, confirm: 'Delete deck', cancel?: 'Cancel', danger?: true, extra?: 'Another action' }) -> Promise<boolean | 'extra'>
+   `extra` adds a second, equally clear action between Cancel and the main one; choosing it resolves 'extra' (truthy: it is a yes too).
    A modal <dialog>: the browser traps focus inside it and returns it to the opener on close. Focus starts on Cancel (the safe
    choice), Esc and a click on the backdrop cancel, Enter on the focused button does what it says. A bottom sheet on phones
    (640 px and narrower); with reduced motion there is no animation. Text is set with textContent only. */
-export function confirmDialog({ title, message = '', confirm = 'OK', cancel = 'Cancel', danger = true } = {}) {
+export function confirmDialog({ title, message = '', confirm = 'OK', cancel = 'Cancel', danger = true, extra = '' } = {}) {
   return new Promise((resolve) => {
     const opener = document.activeElement;
     const dlg = document.createElement('dialog');
@@ -14,11 +15,13 @@ export function confirmDialog({ title, message = '', confirm = 'OK', cancel = 'C
     const acts = document.createElement('div'); acts.className = 'dlg-actions';
     const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = cancel; no.id = 'cf-cancel';
     const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn ' + (danger ? 'danger-solid' : 'primary'); yes.textContent = confirm; yes.id = 'cf-ok';
-    if (cancel === null) acts.append(yes); else acts.append(no, yes);   // cancel: null = a notice with one button
+    const alt = extra ? Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: extra, id: 'cf-extra' }) : null;
+    if (cancel === null) acts.append(yes); else acts.append(...[no, alt, yes].filter(Boolean));   // cancel: null = a notice with one button
     dlg.append(h, p, acts);
     let result = false;
     yes.onclick = () => { result = true; dlg.close(); };
     no.onclick = () => dlg.close();
+    if (alt) alt.onclick = () => { result = 'extra'; dlg.close(); };
     dlg.addEventListener('keydown', (e) => {   // keep Tab inside: wrap from the last button to the first and back
       if (e.key !== 'Tab') return;
       const btns = [...dlg.querySelectorAll('button')], first = btns[0], last = btns.at(-1);

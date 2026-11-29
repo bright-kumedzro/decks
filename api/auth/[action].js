@@ -4,6 +4,7 @@
      code:    POST {email, code}       sign in with the code (5 attempts, 10 minutes; only from the browser that asked: pre-auth cookie)
      verify:  POST {token}             sign in with the link (GET only forwards to /signin: mail scanners prefetch links)
      logout:  POST {everywhere?}       revokes this session (or every session)
+     google:  GET ?next=               starts Continue with Google (the return is api/auth/google/callback.js); 404 until GOOGLE_CLIENT_ID and _SECRET are set
    Responses never reveal whether an email is allowed, how long it took, or which settings are missing. */
 import { waitUntil } from '@vercel/functions';
 import { APP_URL, json, readBody, sameOrigin, clientIp, goodSecret } from '../../lib/http.js';
@@ -13,9 +14,10 @@ import { privateConfigured } from '../../lib/blob.js';
 import { dbConfigured, db } from '../../lib/db.js';
 import { tell } from '../../lib/pubsub.js';
 import { limit, peek } from '../../lib/limits.js';
-import { migrateLegacy } from '../../lib/legacy.js';
+import { beginSession } from '../../lib/signin.js';
+import { googleConfigured, googleStart } from '../../lib/google.js';
 const DAY = 86400_000;
-import { allowed, normEmail, limitKey, validEmail, canSignIn, startLogin, redeemLink, redeemCode, startSession, clearCookie, currentUser, revokeSession, revokeRaw, retireOthers, newNonce, preCookie, readPre, signupOpen, ownerList, TOKEN_MINUTES } from '../../lib/auth.js';
+import { normEmail, limitKey, validEmail, canSignIn, startLogin, redeemLink, redeemCode, clearCookie, currentUser, revokeSession, newNonce, preCookie, readPre, signupOpen, ownerList, TOKEN_MINUTES } from '../../lib/auth.js';
 
 /* Names of what is missing: for the server log only. Clients get `configured: false` and nothing more. */
 export function missingConfig() {
@@ -39,6 +41,7 @@ export default async function handler(req, res) {
     if (action === 'code') return await code(req, res);
     if (action === 'verify') return await verify(req, res);
     if (action === 'logout') return await logout(req, res);
+    if (action === 'google') return await google(req, res);
     return json(res, 404, { error: 'not found' });
   } catch (e) {
     console.error('auth error', e?.code || e?.message || 'unknown');   // no emails, codes or tokens in logs
@@ -50,7 +53,7 @@ async function me(req, res) {
   const missing = missingConfig();
   if (missing.length) { logMissing(missing); return json(res, 200, { configured: false, email: null }); }
   const u = await currentUser(req);
-  return json(res, 200, { configured: true, email: u?.email || null, owner: !!u?.owner });
+  return json(res, 200, { configured: true, email: u?.email || null, owner: !!u?.owner, google: googleConfigured() });
 }
 
 async function request(req, res) {
@@ -82,14 +85,8 @@ async function request(req, res) {
 }
 
 async function finish(req, res, email) {
-  await revokeRaw(req);       // whoever was signed in on this browser is signed out: a different account never inherits their session
-  await retireOthers(email);  // every other unused code and link for this address is spent now
-  const s = await startSession(email);
+  const s = await beginSession(req, email);
   res.setHeader('Set-Cookie', s.cookie);
-  if (allowed(email)) {   // published decks from before accounts move into the account, after the response
-    const work = migrateLegacy({ id: s.userId, email, owner: true }).catch((e) => console.error('legacy migration error', e?.message));
-    waitUntil(work);
-  }
   return json(res, 200, { ok: true, email });
 }
 
@@ -140,4 +137,12 @@ async function logout(req, res) {
     } catch (e) { console.error('logout notify error', e?.message); }
   }
   return json(res, 200, { ok: true });
+}
+
+async function google(req, res) {
+  if (req.method !== 'GET') return json(res, 405, { error: 'method' });
+  if (!googleConfigured()) return json(res, 404, { error: 'not found' });   // nothing says which setting is missing
+  if (missingConfig().length) return json(res, 503, { error: 'unavailable' });
+  if (!(await limit('gs:' + clientIp(req), 30, 3600_000))) return json(res, 429, { error: 'slow down' });
+  return googleStart(req, res);
 }

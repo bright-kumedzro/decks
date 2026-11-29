@@ -12,6 +12,7 @@ import { liveSuite } from './e2e-live.mjs';
 import { batchSuite } from './e2e-batch.mjs';
 import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
 import { focusSuite } from './e2e-focus.mjs';
+import { passkeySuite } from './e2e-passkeys.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(resolve(root, '../holeshot/package.json'));
@@ -28,7 +29,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = async (page, name) => { await page.screenshot({ path: resolve(SHOTS, name + '.png') }); console.log('  shot', name); };
 
 const PORT = +process.env.E2E_PORT || 3111, URL0 = `http://localhost:${PORT}`;
-const dev = await startDev({ port: PORT, quiet: true, env: { ALLOWED_OWNERS: 'bright@example.com' } });
+const dev = await startDev({ port: PORT, quiet: true, env: { ALLOWED_OWNERS: 'bright@example.com', GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret' } });
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', protocolTimeout: 240000,
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--autoplay-policy=no-user-gesture-required'],
@@ -39,7 +40,7 @@ async function newPage(opts = {}) {
   const page = await ctx.newPage();
   await page.setViewport({ width: 1440, height: 900, ...(opts.viewport || {}) });
   if (opts.reduced) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-  page.on('request', (r) => { try { const u = new URL(r.url()); if (!/^(localhost|fonts.googleapis.com|fonts.gstatic.com)$/.test(u.hostname) && /^https?:$/.test(u.protocol)) outside.add(u.origin); } catch {} });
+  page.on('request', (r) => { try { const u = new URL(r.url()); if (!/^(localhost|127.0.0.1|fonts.googleapis.com|fonts.gstatic.com)$/.test(u.hostname) && /^https?:$/.test(u.protocol)) outside.add(u.origin); } catch {} });
   page.on('pageerror', (e) => { logs.push('pageerror: ' + e.message); console.log('  [pageerror]', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { logs.push('console: ' + m.text()); console.log('  [console.error]', m.text().slice(0, 200)); } });
   return { page, ctx };
@@ -403,6 +404,9 @@ try {
     const cl = await cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, PDF_MIN, importPdf });
     await themeSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0, editorCtx, viewerUrl: cl.viewerUrl, deckId: localDeckId, root });
   }
+
+  /* ---------------- passkeys, Google button, sign-in page ---------------- */
+  if (want('passkeys') || !only) await passkeySuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
 
   /* ---------------- live co-editing ---------------- */
   if (want('live') || !only) await liveSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });

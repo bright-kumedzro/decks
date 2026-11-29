@@ -8,7 +8,7 @@
     "vendor": "node scripts/vendor.mjs",
     "build:yjs": "node scripts/build.mjs",
     "make:pdfs": "node scripts/make-pdfs.mjs",
-    "test": "node scripts/test.mjs && node scripts/test-accounts.mjs && node scripts/test-live.mjs && node scripts/test-migrate.mjs && node scripts/test-batch.mjs && node scripts/contrast.mjs",
+    "test": "node scripts/test.mjs && node scripts/test-accounts.mjs && node scripts/test-auth.mjs && node scripts/test-live.mjs && node scripts/test-migrate.mjs && node scripts/test-batch.mjs && node scripts/contrast.mjs",
     "e2e": "node scripts/e2e.mjs",
     "contrast": "node scripts/contrast.mjs"
   },

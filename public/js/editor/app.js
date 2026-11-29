@@ -12,6 +12,9 @@ import { playTransition } from '../player/fx.js';
 import { createPlayer, playable } from '../player/player.js';
 import { stageSync } from '../player/sync.js';
 import { account, refreshAccount, signInDialog, paintAccountButton, api, maskEmail, avatar, onAccount } from './account.js';
+import { passkeysSupported } from '../passkeys.js';
+import { markSignedIn, maybeOfferPasskey, resumeAddPasskey, passkeysDialog } from './passkeyui.js';
+import { listPasskeys, removePasskey } from '../passkeys.js';
 import { openDeckSync } from './sync.js';
 import { openShare } from './share.js';
 import { initHome } from './home.js';
@@ -1338,6 +1341,15 @@ async function purgeCache() {
   try { localStorage.removeItem('decks:cloudids'); localStorage.removeItem('decks:me'); } catch {}
 }
 async function signOut(everywhere = false) {
+  if (everywhere) {
+    // a passkey signs in again at once, so "all devices" on its own is not a clean break: say so and offer to remove them too
+    let n = 0; try { n = (await listPasskeys()).length; } catch {}
+    const yes = await confirmDialog({ title: 'Sign out of all devices?', danger: false, confirm: 'Sign out of all devices',
+      message: n ? 'Every device is signed out, this one too. Your passkeys stay: they can sign in again. Remove them as well if you think someone else has access.' : 'Every device is signed out, this one too.',
+      ...(n ? { extra: 'Remove passkeys and sign out' } : {}) });
+    if (!yes) return;
+    if (yes === 'extra') { try { for (const p of await listPasskeys()) await removePasskey(p.id); } catch {} }
+  }
   await leaveEditor();
   try { await api('POST', '/api/auth/logout', everywhere ? { everywhere: true } : {}); } catch {}
   await purgeCache();
@@ -1351,6 +1363,7 @@ function paintAccount() {
     onMenu: (anchor) => openMenu(anchor, [
       { label: account.email, disabled: true },
       { label: 'Your decks', onSelect: () => go('/') },
+      ...(passkeysSupported() ? [{ label: 'Passkeys…', onSelect: () => passkeysDialog({ toast }) }] : []),
       'sep',
       { label: 'Sign out', onSelect: () => signOut() },
       { label: 'Sign out of all devices', onSelect: () => signOut(true) },
@@ -1370,6 +1383,7 @@ $('nudge').onclick = () => startSignIn({ reason: 'Your decks move into your acco
 /* After sign-in: decks that only lived on this device move into the account (a deck that was published before keeps its link),
    then we go where the person was headed. */
 async function afterSignIn() {
+  markSignedIn();   // the passkey offer is shown once, after the page that follows has loaded
   paintAccount();
   if (!cloud && deck) { await flush(); clearTimeout(saveT); saveT = 0; deck = null; }   // the device copy must not be written again behind the move
   let moved = [];
@@ -1379,8 +1393,8 @@ async function afterSignIn() {
   const hit = moved.find((m) => m.from === last);
   const next = new URLSearchParams(location.search).get('next');
   if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) { location.assign(next); return; }
-  if (hit) return go(`/e/${hit.to}`, true);
-  return go('/', true);
+  if (hit) await go(`/e/${hit.to}`, true); else await go('/', true);
+  if (!(await resumeAddPasskey({ toast }))) maybeOfferPasskey({ toast });
 }
 async function claimLocal() {
   if (!account.email || !account.owner) return [];
@@ -1450,5 +1464,9 @@ async function route() {
     history.replaceState(null, '', location.pathname + (next ? `?next=${encodeURIComponent(next)}` : ''));
     startSignIn({ reason: 'Sign in to open this deck. We email you a 6-digit code, no password.', next });
   }
+  if (params.get('signin') === 'done') {   // back from Google (api/auth/google/callback): carry on exactly as after the code dialog
+    if (account.email) await afterSignIn(); else history.replaceState(null, '', '/');
+  }
+  if (!(await resumeAddPasskey({ toast }))) maybeOfferPasskey({ toast });
   if (params.get('signin') === '1' && account.email) { const next = params.get('next'); if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) location.replace(next); }
 })();

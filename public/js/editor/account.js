@@ -1,8 +1,9 @@
 /* Who is signed in, and the sign-in dialog.
-   Sign-in is an emailed 6-digit code (typed into the dialog, in the tab you are in) or an emailed link (opened anywhere: this tab
+   Sign-in is Continue with Google, a passkey, or an emailed 6-digit code (typed into the dialog, in the tab you are in) or an emailed link (opened anywhere: this tab
    hears about it through BroadcastChannel, a storage event, or a short poll, then carries on by itself). No password. */
 import { authSync } from '../authsync.js';
 import { avatarColor, initialOf } from '../doc/people.js';
+import { passkeysSupported, conditionalSupported, signInWithPasskey } from '../passkeys.js';
 export { avatarColor, initialOf };
 
 export const $ = (id) => document.getElementById(id);
@@ -25,13 +26,13 @@ export async function api(method, path, body, headers = {}) {
   return j;
 }
 
-export const account = { email: null, owner: false, configured: true, known: false };
+export const account = { email: null, owner: false, configured: true, known: false, google: false };
 const listeners = new Set();
 export const onAccount = (f) => { listeners.add(f); return () => listeners.delete(f); };
 export async function refreshAccount() {
   try {
     const m = await api('GET', '/api/auth/me');
-    account.email = m.email || null; account.owner = !!m.owner; account.configured = m.configured !== false; account.known = true;
+    account.email = m.email || null; account.owner = !!m.owner; account.configured = m.configured !== false; account.google = !!m.google; account.known = true;
     try { if (account.email) localStorage.setItem('decks:me', account.email); else localStorage.removeItem('decks:me'); } catch {}
   } catch {
     // server unreachable: keep working as whoever we were last time (the server still decides what is allowed)
@@ -55,34 +56,56 @@ export function signInDialog({ reason = '', next = '' } = {}) {
     const body = el('div', { id: 'si-body' }), actions = el('div', { class: 'dlg-actions', id: 'si-actions' });
     d.append(el('h2', { id: 'si-h', text: 'Sign in to Decks' }), body, actions);
     document.body.append(d);
-    let waiting = null, done = false, email = '';
+    let waiting = null, done = false, email = '', pkAbort = null;
+    const stopPasskey = () => { try { pkAbort?.abort(); } catch {} pkAbort = null; };
     const finish = (who) => {
-      if (done) return; done = true; waiting?.stop();
+      if (done) return; done = true; waiting?.stop(); stopPasskey();
       if (d.open) d.close();
       d.remove(); if (dlg === d) dlg = null;
       resolve(who);
     };
-    d.addEventListener('close', () => { if (!done) { done = true; waiting?.stop(); d.remove(); if (dlg === d) dlg = null; resolve(null); } });
+    d.addEventListener('close', () => { stopPasskey(); if (!done) { done = true; waiting?.stop(); d.remove(); if (dlg === d) dlg = null; resolve(null); } });
     const cancel = el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => d.close() });
     const set = (kids, acts = []) => { body.replaceChildren(...[].concat(kids).filter(Boolean)); actions.replaceChildren(...acts, cancel); };
     const signedIn = async () => { await refreshAccount(); if (account.email) { finish(account.email); if (next) location.assign(next); return true; } return false; };
 
+    /* where Google sends the person back to: only this site's own deck links (the server checks again) */
+    const here = [next, new URLSearchParams(location.search).get('next'), location.pathname].find((p) => /^\/[de]\/[A-Za-z0-9_-]{16}$/.test(p || '')) || '';
     function emailStep(msg = '') {
-      waiting?.stop();
-      const input = el('input', { type: 'email', id: 'si-email', autocomplete: 'email', placeholder: 'you@example.com', required: true, value: email, 'aria-label': 'Your email' });
+      waiting?.stop(); stopPasskey();
+      const input = el('input', { type: 'email', id: 'si-email', autocomplete: 'username webauthn', placeholder: 'you@example.com', required: true, value: email, 'aria-label': 'Your email' });
       const status = el('p', { class: 'muted small', role: 'status', id: 'si-status', text: msg });
-      const form = el('form', { onsubmit: async (e) => {
+      const form = el('form', { class: 'si-form', onsubmit: async (e) => {
         e.preventDefault(); email = input.value.trim().toLowerCase(); status.className = 'muted small'; status.textContent = 'Sending…'; go.disabled = true;
         try { await api('POST', '/api/auth/request', { email }); codeStep(); }
         catch (err) { status.className = 'err small'; status.textContent = err.status === 429 ? 'Too many tries. Wait a little and try again.' : err.status === 503 ? 'Sign-in is not set up on this server.' : 'Could not send the code. Check the address and try again.'; go.disabled = false; }
       } },
-      el('p', { text: reason || 'We email you a 6-digit code, no password. Your decks are saved to your account and available on every device you sign in on.' }),
       el('label', { class: 'field' }, el('span', { text: 'Your email' }), input), status);
       const go = el('button', { class: 'btn primary', type: 'submit', id: 'si-send', text: 'Email me a code' });
       form.append(el('div', { class: 'dlg-actions' }, go));
-      set([form], []); actions.hidden = false; actions.replaceChildren(cancel);
-      body.querySelector('form').addEventListener('submit', () => {});
-      setTimeout(() => input.focus(), 30);
+      const pkOn = passkeysSupported();
+      const methods = [];
+      if (account.google) methods.push(el('a', { class: 'gbtn', id: 'si-google', href: '/api/auth/google' + (here ? '?next=' + encodeURIComponent(here) : '') }, el('img', { src: '/img/google-g.svg', alt: '', width: 18, height: 18 }), el('span', { text: 'Continue with Google' })));
+      if (pkOn) {
+        const pkBtn = el('button', { class: 'btn', type: 'button', id: 'si-passkey', onclick: async () => {
+          stopPasskey(); pkBtn.disabled = true; status.className = 'muted small'; status.textContent = 'Waiting for your passkey…';
+          try { await signInWithPasskey(); status.textContent = 'Signed in.'; if (!(await signedIn())) pkBtn.disabled = false; }
+          catch (err) { pkBtn.disabled = false; if (err.cancelled) { status.textContent = ''; startConditional(); } else { status.className = 'err small'; status.textContent = err.status === 429 ? 'Too many tries. Wait a little and try again.' : 'That passkey did not work. Try again, or use the email code.'; startConditional(); } }
+        } }, el('span', { class: 'pk-ic', 'aria-hidden': 'true' }), el('span', { text: 'Sign in with a passkey' }));
+        methods.push(pkBtn);
+      }
+      /* autofill: the email field offers the person's passkeys where the browser can (it never blocks the form) */
+      const startConditional = async () => {
+        if (!pkOn || !(await conditionalSupported()) || done || !d.isConnected || !input.isConnected) return;
+        stopPasskey(); const ac = pkAbort = new AbortController();
+        try { await signInWithPasskey({ conditional: true, signal: ac.signal }); if (!ac.signal.aborted) { status.textContent = 'Signed in.'; await signedIn(); } }
+        catch (err) { /* aborted, or not chosen: nothing to say */ }
+      };
+      set([el('p', { text: reason || 'Your decks are saved to your account and available on every device you sign in on.' }),
+        methods.length ? el('div', { class: 'si-methods' }, ...methods) : null,
+        methods.length ? el('div', { class: 'si-or', role: 'separator', 'aria-label': 'or use your email' }, 'or') : null,
+        form], []); actions.hidden = false; actions.replaceChildren(cancel);
+      setTimeout(() => { input.focus(); startConditional(); }, 30);
     }
 
     function codeStep() {
@@ -109,7 +132,7 @@ export function signInDialog({ reason = '', next = '' } = {}) {
       [el('button', { class: 'btn', type: 'button', id: 'si-other', text: 'Use a different email', onclick: () => emailStep() }), resend]);
       setTimeout(() => input.focus(), 30);
       // the link, opened in another tab of this browser, tells this one; the poll is the last resort
-      waiting?.stop();
+      waiting?.stop(); stopPasskey();
       let stopped = false, checking = false;
       const poll = async () => { if (stopped || checking || done) return; checking = true; try { await signedIn(); } finally { checking = false; } };
       const sync = authSync((m) => { if (m.t === 'signed-in') { if (d.open && !stopped) sync.send('ack', m.n); poll(); } });

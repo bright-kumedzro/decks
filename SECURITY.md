@@ -138,6 +138,60 @@ a failed call) the 15 second window is the fallback. Restricted responses are `p
    - *Not changed:* CSP `script-src 'self'` and no inline scripts, `__Host-` cookies, the validate + compare-and-append path, roles read from
      the database on every request. `connect-src 'self'` covers the socket (same host, `wss:`).
 
+## Google sign-in and passkeys
+
+Both end in the same place as the email code: `startSession(email)` (the `__Host-decks_session` cookie, 30 days) after the **same
+`canSignIn` gate** (`ALLOWED_OWNERS`, `SIGNUP=open`, or an invite). A refused address sees the same neutral screen / answer as the
+email flow: nothing says whether it is allowed or invited. As with every method, the list gates *starting* a sign-in; an existing
+session of a de-listed address stays valid (and `access()` treats it as before). A passkey of such an address is kept but refused
+at sign-in until the address may sign in again, and cannot be added while it may not.
+
+**Google (OpenID Connect, authorization code + PKCE).** `GET /api/auth/google` -> Google -> `GET /api/auth/google/callback`
+(`lib/google.js`). Off until `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set: the button is hidden and the routes answer
+404 without naming a setting. State, PKCE verifier and nonce travel in one short-lived (10 min) signed cookie `__Host-decks_goog`
+(HttpOnly, Secure, SameSite=Lax, Path=/), cleared on the callback, and the state is also recorded as used in `auth_challenges`
+(kind `goog`), so a replayed callback fails. The ID token is checked with small `node:crypto` code: RS256 only (no `none`, no HS256
+key confusion) against Google's JWKS (cached by `kid`, honouring max-age, refetched once on an unknown `kid`), `iss` is one of
+`https://accounts.google.com` / `accounts.google.com`, `aud` is our client id, `exp`/`iat` within 60 s skew, `nonce` matches, and
+`email_verified === true`. The email is normalised like the email flow. Return-to is a same-site deck link (`/d/<id>` or `/e/<id>`)
+or nothing: never a URL. Nothing from Google is stored except the address (no tokens, no name, no picture; the access token in the
+token response is never read). Failures (cancelled consent, state mismatch, unverified email, bad token) show a friendly page with a
+way back to email sign-in and log no token or address. The endpoints can only be moved by code that imports `__setGoogle()` (tests and
+the e2e run); no environment variable can point sign-in at another server.
+
+**Passkeys (WebAuthn, `lib/webauthn.js`, `lib/passkeys.js`).** rpID is the host of `APP_URL` (`localhost` in dev), the expected origin
+is `APP_URL`. Challenges are 32 random bytes, stored only as SHA-256 in `auth_challenges`, valid 5 minutes and spent by one
+`DELETE ... RETURNING` (single use). A registration challenge is bound to the signed-in user; a sign-in challenge to the browser that
+asked (`__Host-decks_pk` cookie, only its hash is stored). Verified: client data type, challenge, origin, rpIdHash, UP flag (UV is
+`preferred`, not required), the signature over authData || SHA-256(clientData) with the stored public key (ES256 and RS256 only),
+and the signature counter (a counter that does not go up, when either side is non-zero, is refused and the credential is flagged
+and shown as blocked; synced passkeys that always send 0 keep working). Attestation is `none`: the attestation statement is not
+trusted or stored. `residentKey: required`, so the sign-in needs no email first (no account-existence oracle). A credential id is
+unique across users, so another user's credential cannot be registered or used. At most 10 per account. Add, rename (40 characters),
+remove and list need a live session plus the CSRF rule (Origin + JSON); the user handle is the account uuid (no email or name).
+Account deletion removes them (`ON DELETE CASCADE`). Browser code is in `public/js/passkeys.js` (no inline script, feature-detected, the
+UI is hidden where unsupported). Every new route is rate limited like the existing auth routes (per address and per account).
+
+**Hardening from the security review.**
+- *A passkey outlives the session that adds it*, so adding one needs a **fresh session**: `sessions.created_at` within 10 minutes
+  (`isFresh()` in `lib/auth.js`; `register-options` and `register` answer 403 `fresh` otherwise). A sign-in by any method, a
+  passkey sign-in included, starts a fresh session. From the account menu the UI says to confirm it is you, runs the normal sign-in
+  and brings the person back to Add. The account holder is **emailed** when a passkey is added (device name, time, what to do);
+  the mail is sent after the response and a failure never fails the registration. **Removing a passkey revokes all the user's
+  other sessions** (the current one stays; their live streams close at the next periodic check, about 25 s). "Sign out of all
+  devices" does not remove passkeys (they can sign in again): its confirm dialog says so and offers "Remove passkeys and sign out".
+- *Google and addresses Google does not host.* `email_verified` only proves control of the mailbox for addresses Google runs.
+  Accepted: `@gmail.com` / `@googlemail.com`, or a Workspace account whose `hd` claim equals the address's domain. Anything else
+  gets "Use an email code for this address" (no address in the page, no prefill) and the email flow, which proves the mailbox.
+- *User verification is required* at registration and sign-in (`userVerification: 'required'`, and an authenticator-data UV flag
+  of 0 is refused), so a stolen unlocked device or a presence-only key is not enough.
+- *The 10-passkey cap is atomic*: a `BEFORE INSERT` trigger on `passkeys` locks the user's row and counts, so parallel
+  registrations queue and the eleventh is refused by the database (the route also checks, for a clean 409).
+
+New tables: `passkeys` (id, user_id, public_key SPKI, alg, sign_count, transports, name, created_at, last_used_at, flagged_at) and
+`auth_challenges` (hash, kind, user_id, pre_hash, expires_at; expired rows go in the daily cleanup). New cookies: `__Host-decks_goog`,
+`__Host-decks_pk` (both HttpOnly, Secure, SameSite=Lax, minutes-long, single use).
+
 ## Migration of decks published before accounts
 
 On the owner's first sign-in (`lib/legacy.js`), decks in the old public store move into the account with the same id,
