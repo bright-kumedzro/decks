@@ -11,6 +11,7 @@ import { cleanupAccounts, cleanupImages, sweepMigrated } from '../lib/cleanup.js
 import { counterOf } from '../lib/limits.js';
 import { __setPurger } from '../lib/cdn.js';
 import { cloudDeck } from '../lib/deckfmt.js';
+import { cleanDeck } from '../public/js/player/schema.js';
 import * as D from '../lib/decks.js';
 import { HIDDEN } from '../lib/decks.js';
 import { IMAGE_LIMIT } from '../api/a/[id]/[file].js';
@@ -506,6 +507,30 @@ try {
       ok((await post(x)).status === 400, 'an unknown step kind is refused');
       const y = fresh(); applyJson(y.doc, { ...deckJson(), slides: [{ ...deckJson().slides[0], hotspots: [{ x: .1, y: .1, w: .2, h: .2, url: 'https://ok.example.com' }] }, deckJson().slides[1]] });
       ok((await post(y)).status === 200, 'while an honest https hotspot is accepted');
+    }
+    {
+      console.log('the eight newer focus kinds (click, pulse, underline, strike, box, note, stamp, countup): what the server accepts');
+      const rc = { x: .1, y: .1, w: .2, h: .2 };
+      const head = async () => { const j = await (await get(owner, `/api/decks/${id}/updates?since=0`)).json(), x = client(); Y.applyUpdate(x.doc, Buffer.from(j.update, 'base64')); x.sent(); return x; };   // the deck as the server has it now
+      const withSteps = async (steps) => { const x = await head(); applyJson(x.doc, { ...deckJson(), slides: [{ ...deckJson().slides[0], steps }, deckJson().slides[1]] }); return x; };
+      const status = async (steps) => (await post(await withSteps(steps))).status;
+      ok(await status(['click', 'pulse', 'underline', 'strike', 'box', 'note', 'stamp'].map((kind) => ({ kind, rect: rc, label: kind === 'stamp' ? 'SOLD OUT' : 'Look here' }))) === 200, 'click, pulse, underline, strike, box, note and stamp steps are accepted');
+      ok(await status([{ kind: 'countup', rect: rc, label: 'Revenue', count: { from: 0, to: 12400, decimals: 0, prefix: '$', suffix: 'k' } }]) === 200, 'a count-up with its numbers is accepted');
+      ok(await status([{ kind: 'countup', rect: rc }]) === 200, 'a count-up with no numbers yet is accepted (the player uses 0 to 100)');
+      const bad = [
+        ['a number beyond 1e12', { from: 0, to: 1e13, decimals: 0, prefix: '', suffix: '' }], ['Infinity', { from: 0, to: Infinity, decimals: 0, prefix: '', suffix: '' }], ['NaN', { from: NaN, to: 5, decimals: 0, prefix: '', suffix: '' }],
+        ['a string where a number belongs', { from: '0', to: 5, decimals: 0, prefix: '', suffix: '' }], ['4 decimals', { from: 0, to: 5, decimals: 4, prefix: '', suffix: '' }], ['a fractional decimals count', { from: 0, to: 5, decimals: 1.5, prefix: '', suffix: '' }],
+        ['a 9-character prefix', { from: 0, to: 5, decimals: 0, prefix: 'USD USD U', suffix: '' }], ['a 9-character suffix', { from: 0, to: 5, decimals: 0, prefix: '', suffix: 'percentage' }], ['an unknown field', { from: 0, to: 5, decimals: 0, prefix: '', suffix: '', evil: 'x' }],
+      ];
+      for (const [what, count] of bad) ok(await status([{ kind: 'countup', rect: rc, count }]) === 400, `a count-up with ${what} is refused`);
+      ok(await status([{ kind: 'circle', rect: rc, count: { from: 0, to: 5, decimals: 0, prefix: '', suffix: '' } }]) === 200 && cleanDeck({ ...deckJson(), slides: [{ ...deckJson().slides[0], steps: [{ kind: 'circle', rect: rc, count: { from: 0, to: 5, decimals: 0, prefix: '', suffix: '' } }] }] }).slides[0].steps[0].count === undefined, 'numbers left on a step that is no longer a count-up are tolerated (a merge of two edits can do that) and never reach a reader');
+      ok(await status([{ kind: 'stamp', rect: rc, label: 'X'.repeat(25) }]) === 200 && cleanDeck({ ...deckJson(), slides: [{ ...deckJson().slides[0], steps: [{ kind: 'stamp', rect: rc, label: 'X'.repeat(30) }] }] }).slides[0].steps[0].label.length === 24, 'a stamp over 24 characters is tolerated (a merge can do that) and readers see 24');
+      ok(await status([{ kind: 'note', rect: rc, label: 'N'.repeat(80) }]) === 200 && await status([{ kind: 'note', rect: rc, label: 'N'.repeat(81) }]) === 400, 'a note may say up to 80 characters (longer is refused by the shape check)');
+      const saved = await (await get(owner, `/api/decks/${id}/updates?since=0`)).json(), d2 = new Y.Doc(); Y.applyUpdate(d2, Buffer.from(saved.update, 'base64'));
+      const st = docToJson(d2).slides[0].steps; ok(st.length === 1 && st[0].kind === 'note', 'the last accepted update is what is stored (a note)');
+      ok(await status([{ kind: 'countup', rect: rc, count: { from: -5.5, to: 1e12, decimals: 3, prefix: '€', suffix: '%' } }]) === 200, 'a count-up at the limits (-5.5 to 1e12, 3 decimals, euro and percent) is accepted');
+      const saved2 = await (await get(owner, `/api/decks/${id}/updates?since=0`)).json(), d3 = new Y.Doc(); Y.applyUpdate(d3, Buffer.from(saved2.update, 'base64'));
+      const cs = docToJson(d3).slides[0].steps[0]; ok(cs.kind === 'countup' && cs.count.from === -5.5 && cs.count.to === 1e12 && cs.count.decimals === 3 && cs.count.prefix === '€' && cs.count.suffix === '%', 'a count-up round-trips through the stored document with its numbers');
     }
     {
       const old = { ...HIDDEN }; HIDDEN.ratio = 0.01; HIDDEN.slack = 0;

@@ -5,7 +5,7 @@
 import { playTransition, loadEffect, isCss, loadCss } from './fx.js';
 import { statementEl, drawStatement } from './statement.js';
 import { themeOf, loadFont } from './themes.js';
-import { STEP_KINDS } from './schema.js';
+import { STEP_KINDS, OWN_TEXT } from './schema.js';
 
 export const playable = (deck) => deck.slides.filter((s) => s.type === 'image' || s.type === 'statement');
 /* Steps of a kind this player does not know (made by a newer version) are kept in the deck and skipped here. */
@@ -29,7 +29,7 @@ export function createPlayer(root, deck, opts = {}) {
   const list = playable(deck), N = list.length;
   let i = 0, s = 0, blank = false, busy = false, fxCtl = null, dead = false, paced = false, buf = '', bufT = 0, idleT = 0, swiped = false;
   const imgs = new Map(), tonesBy = new Map();
-  let FM = null, focus = null;   // focus.js (highlight, circle, arrow, blur, reveal, magnify), loaded when a slide needs it
+  let FM = null, focus = null;   // focus.js and marks.js (every focus kind but zoom and spotlight), loaded when a slide needs it
 
   root.classList.add('dk-root'); root.tabIndex = -1;
   root.innerHTML = `<div class="dk-stage"><div class="dk-cam"><div class="dk-slide"></div><div class="dk-hot"></div><div class="dk-fsl"></div></div>
@@ -101,7 +101,7 @@ export function createPlayer(root, deck, opts = {}) {
 
   /* ---- mounting a slide ---- */
   function mount(sl, linesOn) {
-    layer.replaceChildren(); hot.replaceChildren(); fsl.replaceChildren(); fsl.className = 'dk-fsl'; focus = null;
+    focus?.clear(); layer.replaceChildren(); hot.replaceChildren(); fsl.replaceChildren(); fsl.className = 'dk-fsl'; focus = null;
     cam.style.transition = 'none'; cam.style.transform = ''; spot.className = 'dk-spot'; ring.className = 'dk-ring'; cap.textContent = ''; cap.className = 'dk-cap'; cap.removeAttribute('style');
     if (sl.type === 'image') {
       const im = new Image(); im.src = opts.assetUrl(sl.asset); im.alt = sl.title || `Slide ${list.indexOf(sl) + 1}`; im.draggable = false;
@@ -150,13 +150,15 @@ export function createPlayer(root, deck, opts = {}) {
       } else spot.classList.remove('on');
       if (zoom && reduced) { place(ring, st.rect); ring.classList.add('on'); } else ring.classList.remove('on');
       const f = focus?.update(played, active, !animate);
-      cap.textContent = st?.label || ''; cap.classList.toggle('on', !!st?.label);
+      const capText = st && !OWN_TEXT.includes(st.kind) ? st.label || '' : '';   // a note or a stamp shows its own text
+      cap.textContent = capText; cap.classList.toggle('on', !!capText);
       cap.classList.toggle('tail', !!f?.tail);
       if (f?.tail) { cap.style.left = f.tail.x * 100 + '%'; cap.style.top = f.tail.y * 100 + '%'; } else { cap.style.left = ''; cap.style.top = ''; }
     }
     if (sl.type === 'statement') layer.querySelectorAll('.dk-ln').forEach((l, k) => l.classList.toggle('on', k < lines));
     if (!quiet) {
-      live.textContent = `Slide ${i + 1} of ${N}${sl.title ? ': ' + sl.title : ''}${stepsMax(sl) ? `, step ${s + 1} of ${stepsMax(sl) + 1}` : ''}`;
+      const said = active >= 0 ? focus?.say(active) : '';   // a note, a stamp or a count-up's final number: announced once, when its step plays
+      live.textContent = `Slide ${i + 1} of ${N}${sl.title ? ': ' + sl.title : ''}${stepsMax(sl) ? `, step ${s + 1} of ${stepsMax(sl) + 1}` : ''}${said ? ': ' + said : ''}`;
       const c = $('dk-count'); if (c) c.textContent = `${i + 1} / ${N}`;
       $('dk-prog').style.transform = `scaleX(${N > 1 ? (i + (stepsMax(sl) ? s / (stepsMax(sl) + 1) : 0)) / (N - 1) : 1})`;
       opts.onState?.({ i, s, n: N, max: stepsMax(sl), blank });

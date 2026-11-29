@@ -6,7 +6,7 @@
      imports: Y.Map<sha256 hex, Y.Map{pages, done: "1-31,40"}>   (which PDFs the slides came from, and which of their pages are in)
      slides: Y.Array<Y.Map{ id, type, asset, align, size, title: Y.Text, notes: Y.Text,
         transition: Y.Map{effect,duration,direction}, theme: Y.Map, lines: Y.Array<Y.Text>,
-        hotspots: Y.Array<Y.Map{x,y,w,h,url}>, steps: Y.Array<Y.Map{kind, rect: Y.Map{x,y,w,h}, label: Y.Text}> }>
+        hotspots: Y.Array<Y.Map{x,y,w,h,url}>, steps: Y.Array<Y.Map{kind, rect: Y.Map{x,y,w,h}, label: Y.Text, count?: Y.Map{from,to,decimals,prefix,suffix}}> }>
 
    The editor keeps working on plain deck JSON; applyJson() reconciles that JSON into the document with the smallest change
    (text by prefix/suffix diff, slides by id), and docToJson() reads it back. Phase B (live co-editing) only adds a transport.
@@ -32,7 +32,7 @@ export function slideToJson(m) {
   const th = plain(m.get('theme'), ['name', 'bg', 'ink', 'accent', 'font']); if (th) s.theme = th;
   if (isArr(m.get('lines'))) s.lines = arr(m.get('lines')).map((t) => txt(t) ?? '');
   if (isArr(m.get('hotspots'))) s.hotspots = arr(m.get('hotspots')).filter(isMap).map((h) => plain(h, ['x', 'y', 'w', 'h', 'url']));
-  if (isArr(m.get('steps'))) s.steps = arr(m.get('steps')).filter(isMap).map((st) => { const o = { kind: scalar(st.get('kind')), rect: plain(st.get('rect'), ['x', 'y', 'w', 'h']) }; const l = txt(st.get('label')); if (l) o.label = l; return o; });
+  if (isArr(m.get('steps'))) s.steps = arr(m.get('steps')).filter(isMap).map((st) => { const o = { kind: scalar(st.get('kind')), rect: plain(st.get('rect'), ['x', 'y', 'w', 'h']) }; const l = txt(st.get('label')); if (l) o.label = l; const c = plain(st.get('count'), ['from', 'to', 'decimals', 'prefix', 'suffix']); if (c) o.count = c; return o; });
   return s;
 }
 export function docToJson(doc) {
@@ -90,7 +90,7 @@ function syncSlide(m, s) {
   const list = (k, items, make, sync) => { if (!items) { if (m.has(k)) m.delete(k); return; } let a = m.get(k); if (!isArr(a)) { a = new Y.Array(); m.set(k, a); } syncList(a, items, make, sync); };
   list('lines', s.lines, mkText, (t, v) => diffText(t, String(v)));
   list('hotspots', s.hotspots, mkMap, fillPlain);
-  list('steps', s.steps, mkMap, (st, v) => { setVal(st, 'kind', scalar(v.kind)); setPlain(st, 'rect', v.rect); setText(st, 'label', v.label || undefined); });
+  list('steps', s.steps, mkMap, (st, v) => { setVal(st, 'kind', scalar(v.kind)); setPlain(st, 'rect', v.rect); setText(st, 'label', v.label || undefined); setPlain(st, 'count', v.count); });
 }
 
 /* longest common subsequence of two id lists: the slides in it keep their Y.Map (and so concurrent edits to them) */
@@ -148,7 +148,7 @@ const MAXLIST = { slides: 80, lines: 12, steps: 24, hotspots: 60, assets: 92 };
 function strictMap(m, spec, where) {
   if (!isMap(m)) throw bad(`${where} is malformed`);
   for (const [k, v] of m.entries()) {
-    const f = spec[k];
+    const f = Object.hasOwn(spec, k) && spec[k];   // not inherited names (constructor, toString…)
     if (!f) throw bad(`${where}: unknown field "${String(k).slice(0, 20)}"`);
     if (!f(v)) throw bad(`${where}: bad value for "${k}"`);
   }
@@ -157,6 +157,7 @@ const s = (n) => (v) => STR(v, n), num = (v) => NUM(v), t = (n) => (v) => isText
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const THEME = { name: s(30), bg: s(7), ink: s(7), accent: s(7), font: s(30) };
 const RECT = { x: num, y: num, w: num, h: num };
+const COUNT = { from: num, to: num, decimals: num, prefix: s(8), suffix: s(8) };   // a count-up step's numbers (cleanDeck bounds them)
 const LIST = (what, item, max) => (v) => { if (!isArr(v) || v.length > max) throw bad(`${what} is malformed or too long`); for (const x of v.toArray()) if (!item(x)) throw bad(`${what}: bad item`); return true; };
 const SLIDE = {
   id: (v) => typeof v === 'string' && ID.test(v), type: s(20), asset: s(40), align: s(8), size: s(4),
@@ -164,7 +165,7 @@ const SLIDE = {
   title: t(140), notes: t(5000), transition: sub({ effect: s(20), duration: num, direction: s(2) }, 'transition'), theme: sub(THEME, 'slide theme'),
   lines: LIST('lines', (x) => isText(x) && x.length <= 200, MAXLIST.lines),
   hotspots: LIST('hotspots', (x) => { strictMap(x, { x: num, y: num, w: num, h: num, url: s(2000) }, 'hotspot'); return true; }, MAXLIST.hotspots),
-  steps: LIST('steps', (x) => { strictMap(x, { kind: s(24), rect: sub(RECT, 'rect'), label: t(80) }, 'step'); return true; }, MAXLIST.steps),
+  steps: LIST('steps', (x) => { strictMap(x, { kind: s(24), rect: sub(RECT, 'rect'), label: t(80), count: sub(COUNT, 'count') }, 'step'); return true; }, MAXLIST.steps),
 };
 const ASSET = { w: num, h: num, type: s(20), size: num };
 /* one import record: the page count and the canonical list of pages that are in the deck (see player/pages.js); both are required */

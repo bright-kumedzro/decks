@@ -1,23 +1,15 @@
-/* The focus steps beyond zoom and spotlight: highlight, circle, arrow, blur, reveal and magnify. Loaded on demand, only for slides that
+/* The focus steps beyond zoom and spotlight: highlight, circle, arrow, blur, reveal, magnify (here) and click, pulse, underline, strike,
+   box, note, stamp and countup (marks.js). Loaded on demand, only for slides that
    use one. Everything is drawn as DOM / SVG inside `host` (an absolutely positioned layer over the stage, sized like the slide), from
    the step rectangles (0..1 of the stage). Text is never built from deck data; the only strings used are numbers and colours that
    passed the validator.
    createFocus(host, { reduced, accent, source }) -> { build(steps, tones), update(played, active), layout(), clear(), destroy() }
    - played: how many steps have been played (a reveal step stays uncovered once played); active: index of the step on screen, or -1.
-   - update() returns { tail } (where the caption belongs, for an arrow) or null.
+   - update() returns { tail } (where the caption belongs, for an arrow) or null. say(k) is the text a screen reader should hear for step k
+     (a note, a stamp, the final number of a count-up), or ''.
    - source() gives the element the magnify lens copies (the slide). */
-const NS = 'http://www.w3.org/2000/svg';
-export const KINDS = ['highlight', 'circle', 'arrow', 'blur', 'reveal', 'magnify'];
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const VW = 1600, VH = 900;   // the SVG's own coordinate space (the stage is 16:9, the svg stretches to it)
-
-const box = (el, r, pad = 0) => {
-  el.style.left = (r.x - pad) * 100 + '%'; el.style.top = (r.y - pad) * 100 + '%';
-  el.style.width = (r.w + pad * 2) * 100 + '%'; el.style.height = (r.h + pad * 2) * 100 + '%';
-};
-const div = (cls) => { const d = document.createElement('div'); d.className = cls; return d; };
-const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-const rng = (seed) => { let t = (seed * 2654435761) >>> 0; return () => { t = (t + 0x6d2b79f5) >>> 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; };
+import { MARKS, clamp, VW, VH, box, div, svgEl, rng } from './marks.js';
+export const KINDS = ['highlight', 'circle', 'arrow', 'blur', 'reveal', 'magnify', ...Object.keys(MARKS)];
 
 /* A hand-drawn ellipse around the rectangle: a little more than one turn, uneven radius, a wobbly start and a small overshoot. */
 function roughEllipse(r, seed) {
@@ -67,7 +59,7 @@ export function createFocus(host, { reduced = false, accent = '#33adff', source 
   let items = [], last = { played: 0, active: -1 };
 
   function build(steps, tones = []) {
-    host.replaceChildren(); items = [];
+    stop(); host.replaceChildren(); items = [];
     steps.forEach((st, k) => {
       const r = st.rect; let it = null;
       if (st.kind === 'highlight') {
@@ -92,6 +84,8 @@ export function createFocus(host, { reduced = false, accent = '#33adff', source 
       } else if (st.kind === 'magnify') {
         const lens = div('dk-lens'), inner = div('dk-lensin'); lens.appendChild(inner);
         host.appendChild(lens); it = { el: lens, inner, kind: st.kind, r, filled: false };
+      } else if (MARKS[st.kind]) {
+        it = { ...MARKS[st.kind](st, k), kind: st.kind }; host.appendChild(it.el);
       }
       items[k] = it;
     });
@@ -102,6 +96,7 @@ export function createFocus(host, { reduced = false, accent = '#33adff', source 
   function layout() {
     const W = host.clientWidth, H = host.clientHeight; if (!W || !H) return;
     for (const it of items) {
+      if (it?.layout) { it.layout(W, H); continue; }
       if (it?.kind !== 'magnify') continue;
       const r = it.r, cx = (r.x + r.w / 2) * W, cy = (r.y + r.h / 2) * H;
       const D = Math.round(clamp(Math.max(r.w * W, r.h * H) * 1.8 + 24, H * 0.24, H * 0.78));
@@ -126,17 +121,20 @@ export function createFocus(host, { reduced = false, accent = '#33adff', source 
       if (it.kind === 'reveal') { it.el.classList.toggle('on', played <= k); return; }   // covered until its step plays
       const on = active === k;
       if (on && it.kind === 'magnify') { layout(); fillLens(it); }
-      it.el.classList.toggle('on', on);
+      if (MARKS[it.kind]) it.el.classList.toggle('still', instant);   // an instant state shows the end of a mark's own animation, not the start
+      it.el.classList.toggle('on', on); it.set?.(on, instant);
       if (on && it.kind === 'arrow') tail = it.tail;
     });
     if (instant) { host.offsetWidth; host.classList.remove('dk-nt'); }
     return tail ? { tail } : null;
   }
 
+  const stop = () => { for (const it of items) it?.stop?.(); };   // a count-up that is still counting
   return {
     build, update, layout,
-    clear() { host.replaceChildren(); items = []; },
-    destroy() { host.replaceChildren(); host.classList.remove('dk-fs', 'dk-fs-rm'); items = []; },
+    say: (k) => items[k]?.say?.() || '',
+    clear() { stop(); host.replaceChildren(); items = []; },
+    destroy() { stop(); host.replaceChildren(); host.classList.remove('dk-fs', 'dk-fs-rm'); items = []; },
     get state() { return last; },
   };
 }

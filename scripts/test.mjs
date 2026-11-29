@@ -2,7 +2,7 @@
 // The account, sharing and sync tests are in test-accounts.mjs.  node scripts/test.mjs
 import { readFileSync, existsSync } from 'node:fs';
 import { sniffImage } from '../lib/deckfmt.js';
-import { cleanDeck, cleanUrl, EFFECTS, STEP_KINDS } from '../public/js/player/schema.js';
+import { cleanDeck, cleanCount, cleanUrl, EFFECTS, STEP_KINDS, labelMax } from '../public/js/player/schema.js';
 import { __readState, __readCmd } from '../public/js/player/sync.js';
 import { PACKS, CSS_FX, EFFECTS as FX_NAMES } from '../public/js/player/fx.js';
 import { EFFECTS as FX2_NAMES } from '../public/js/player/fx2.js';
@@ -48,13 +48,30 @@ try {
     console.log('focus step kinds');
     const rc = { x: 0.1, y: 0.1, w: 0.3, h: 0.3 };
     const stp = (steps, type = 'statement') => cleanDeck({ title: 't', slides: [{ id: 's', type, lines: ['x'], steps }] }, { local: true }).slides[0].steps;
-    ok(STEP_KINDS.length === 8 && STEP_KINDS.every((k) => stp([{ kind: k, rect: rc }])[0]?.kind === k), 'all eight step kinds are accepted (zoom, spotlight, highlight, circle, arrow, blur, reveal, magnify)');
+    ok(STEP_KINDS.length === 16 && STEP_KINDS.every((k) => stp([{ kind: k, rect: rc }])[0]?.kind === k), 'all sixteen step kinds are accepted (zoom, spotlight, highlight, circle, arrow, blur, reveal, magnify, click, pulse, underline, strike, box, note, stamp, countup)');
+    ok(['click', 'pulse', 'underline', 'strike', 'box', 'note', 'stamp', 'countup'].every((k) => STEP_KINDS.includes(k)) && STEP_KINDS.slice(0, 8).join() === 'zoom,spotlight,highlight,circle,arrow,blur,reveal,magnify', 'the eight newer kinds were added after the original eight');
     ok(stp([{ rect: rc }])[0].kind === 'zoom', 'a step without a kind is a zoom, as before');
     ok(stp([{ kind: 'sparkle', rect: rc }])[0]?.kind === 'sparkle' && stp([{ kind: 'x-ray_2', rect: rc }])[0]?.kind === 'x-ray_2', 'a plain-word kind from a newer version is kept in the deck');
     ok(stp([{ kind: '<img src=x onerror=1>', rect: rc }, { kind: 'Zoom', rect: rc }, { kind: 'a b', rect: rc }, { kind: '', rect: rc }, { kind: 5, rect: rc }, { kind: {}, rect: rc }, { kind: 'x'.repeat(40), rect: rc }, { kind: '../../x', rect: rc }, { kind: null, rect: rc }]).length === 0, 'hostile kinds (markup, spaces, odd types, too long, null) are dropped');
     ok(stp([{ kind: 'circle', rect: { x: 9, y: -3, w: 99, h: 'x' } }])[0].rect.x === 1 && stp([{ kind: 'circle' }, { kind: 'blur', rect: 'no' }]).length === 0, 'rectangles are clamped, and a step without a real rectangle is dropped');
     ok(stp([{ kind: 'arrow', rect: rc, label: '<b>hi</b>'.repeat(30) }])[0].label.length === 80 && Array.isArray(stp(new Array(40).fill({ kind: 'blur', rect: rc }))) && stp(new Array(40).fill({ kind: 'blur', rect: rc })).length === 24, 'captions are cut to 80 characters and a slide keeps at most 24 steps');
     ok(stp([{ kind: 'reveal', rect: rc }], 'statement').length === 1, 'statement slides keep their steps');
+    console.log('the newer kinds: text and count-up numbers');
+    ok(stp([{ kind: 'stamp', rect: rc, label: 'S'.repeat(60) }])[0].label.length === 24 && stp([{ kind: 'note', rect: rc, label: 'N'.repeat(200) }])[0].label.length === 80 && labelMax('stamp') === 24 && labelMax('note') === 80 && labelMax('zoom') === 80, 'a stamp keeps 24 characters, a note and a caption 80');
+    ok(stp([{ kind: 'note', rect: rc, label: '<img src=x onerror=1>' }])[0].label === '<img src=x onerror=1>', 'a note keeps its text as plain text (it is only ever shown with textContent)');
+    ok(stp([{ kind: 'stamp', rect: rc }])[0].label === undefined && stp([{ kind: 'stamp', rect: rc, label: '' }])[0].label === undefined, 'a stamp without text has no label (the player says APPROVED)');
+    const cu = (count) => stp([{ kind: 'countup', rect: rc, count }])[0].count, dflt = { from: 0, to: 100, decimals: 0, prefix: '', suffix: '' };
+    ok([undefined, null, '12', [1, 2], {}].every((c) => JSON.stringify(cu(c)) === JSON.stringify(dflt)), 'a count-up without (valid) numbers counts 0 to 100');
+    ok(JSON.stringify(cu({ from: 0, to: 12400, decimals: 0, prefix: '$', suffix: 'k' })) === JSON.stringify({ from: 0, to: 12400, decimals: 0, prefix: '$', suffix: 'k' }), 'good numbers are kept as they are');
+    ok(cu({ from: NaN, to: Infinity }).from === 0 && cu({ from: NaN, to: Infinity }).to === 100 && cu({ to: -Infinity }).to === 100, 'NaN and Infinity fall back to the defaults');
+    ok(cu({ from: '5', to: '9' }).from === 0 && cu({ from: '5', to: '9' }).to === 100 && cu({ from: true, to: {} }).to === 100 && cu({ from: [3] }).from === 0, 'strings, booleans, objects and arrays are not numbers');
+    ok(cu({ from: -1e30, to: 1e13 }).from === -1e12 && cu({ from: -1e30, to: 1e13 }).to === 1e12 && cu({ to: Number.MAX_VALUE }).to === 1e12 && cu({ to: 1e12 }).to === 1e12 && cu({ from: -1e12 }).from === -1e12, 'huge numbers are held to +-1e12');
+    ok(cu({ decimals: 2 }).decimals === 2 && cu({ decimals: 7 }).decimals === 3 && cu({ decimals: -2 }).decimals === 0 && cu({ decimals: 1.6 }).decimals === 2 && cu({ decimals: '2' }).decimals === 0 && cu({ decimals: NaN }).decimals === 0, 'decimals are a whole number from 0 to 3');
+    ok(cu({ prefix: '$'.repeat(12) }).prefix.length === 8 && cu({ suffix: 'x'.repeat(50) }).suffix.length === 8 && cu({ prefix: 5, suffix: {} }).prefix === '' && cu({ prefix: 'a\u0000b' }).prefix === 'ab', 'a prefix and a suffix keep 8 characters of text (control characters go, other types are empty)');
+    ok(stp([{ kind: 'circle', rect: rc, count: { from: 1, to: 2 } }])[0].count === undefined && stp([{ kind: 'sparkle', rect: rc, count: { from: 1 } }])[0].count === undefined, 'numbers on any other kind (or an unknown one) are dropped');
+    ok(JSON.stringify(cleanCount({ from: 1, to: 2, decimals: 0, prefix: '', suffix: '' })) === JSON.stringify({ from: 1, to: 2, decimals: 0, prefix: '', suffix: '' }) && cleanCount().to === 100, 'cleanCount() on its own gives the same');
+    ok(cleanDeck({ title: 't', slides: [{ id: 's', type: 'statement', lines: ['x'], steps: [{ kind: 'countup', rect: rc, count: { to: 5 } }, { kind: 'sparkle', rect: rc, label: 'future', extra: 1 }] }] }, { local: true }).slides[0].steps.map((x) => x.kind).join() === 'countup,sparkle', 'an unknown kind stays in the deck next to a count-up (an old player skips what it does not know, a new one keeps it)');
+    ok(stepsOf({ type: 'image', steps: [{ kind: 'sparkle' }, { kind: 'countup', rect: rc }, { kind: 'note', rect: rc }] }).length === 2 && stepsMax({ type: 'image', steps: [{ kind: 'sparkle' }, { kind: 'note', rect: rc }] }) === 2, 'the player skips a kind it does not know and plays the ones it does');
   }
   ok(__readState({ t: 'state', deck: 'k', i: 1, s: 0, n: 5, max: 2, blank: false }, 'k') && !__readState({ t: 'state', deck: 'other', i: 1, s: 0, n: 5, max: 2, blank: false }, 'k') && !__readState({ t: 'state', deck: 'k', i: '<img>', s: 0, n: 5, max: 2, blank: false }, 'k'), 'presenter state messages validated (shape, deck id, numbers)');
   ok(__readCmd({ t: 'cmd', deck: 'k', name: 'next' }, 'k') && !__readCmd({ t: 'cmd', deck: 'k', name: 'eval' }, 'k') && !__readCmd({ t: 'cmd', deck: 'x', name: 'next' }, 'k') && !__readCmd({ t: 'cmd', deck: 'k', name: 'goto', arg: -1 }, 'k'), 'presenter commands limited to a fixed list');
@@ -90,6 +107,9 @@ try {
   ok(/script-src 'self' 'wasm-unsafe-eval';/.test(edCsp) && !/jsdelivr/.test(edCsp) && /worker-src 'self';/.test(edCsp) && /frame-ancestors 'none'/.test(edCsp) && /img-src 'self' data: blob:;/.test(edCsp) && /connect-src 'self'/.test(edCsp) && !/'unsafe-inline'[^;]*;?.*script-src/.test(edCsp), 'editor CSP: scripts and connections from this origin only');
   const sources = ['public/js/editor/pdf.js', 'public/js/player/fx.js', 'public/js/editor/app.js', 'public/js/viewer.js', 'api/d.js', 'vercel.json', 'public/index.html', 'public/presenter.html'];
   ok(sources.every((f) => !/jsdelivr|unpkg|cdnjs/.test(readFileSync(f, 'utf8'))), 'no CDN host appears in the app, the viewer or any CSP');
+  { const marks = readFileSync('public/js/player/marks.js', 'utf8'), focus = readFileSync('public/js/player/focus.js', 'utf8');
+    ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(marks + focus), 'the focus marks never build markup from text: no innerHTML, outerHTML, insertAdjacentHTML or eval in marks.js and focus.js');
+    ok((marks.match(/\.textContent = /g) || []).length >= 5 && existsSync('public/css/marks.css'), 'deck text (note, stamp, prefix, suffix, the number) goes in with textContent'); }
   ok(existsSync('public/vendor/yjs/doc.js') && existsSync('public/vendor/pdfjs/pdf.min.mjs'), 'Yjs, pdf.js and Reveal are vendored (bundled by npm run build)');
   ok(JSON.parse(readFileSync('vercel.json', 'utf8')).schedules.cleanup.path === '/api/cleanup', 'daily cleanup schedule declared');
   console.log('live co-editing: static checks');

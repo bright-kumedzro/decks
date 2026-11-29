@@ -8,7 +8,9 @@
              | { id, type: "statement", lines: [], align, size, theme? }
              | { id, type: <anything else> }   (a future type: kept as an empty slide the player skips)
        each slide also: transition: {effect, duration 200..10000 ms, direction?}, notes?,
-       steps: [{kind: "zoom"|"spotlight"|"highlight"|"circle"|"arrow"|"blur"|"reveal"|"magnify", rect: {x,y,w,h}, label?}]
+       steps: [{kind: "zoom"|"spotlight"|"highlight"|"circle"|"arrow"|"blur"|"reveal"|"magnify"
+                      |"click"|"pulse"|"underline"|"strike"|"box"|"note"|"stamp"|"countup", rect: {x,y,w,h}, label?, count?}]
+       label: a caption (up to 80 characters); a note's text, a stamp's text (up to 24). count (countup steps only): {from, to, decimals 0..3, prefix, suffix}.
        (a step of a kind this code does not know is kept, and the player skips it; statement slides can have steps too) ] } */
 import { cleanImport, HASH, MAX_IMPORTS, MAX_PDF_PAGES } from './pages.js';
 export const LIMITS = { slides: 80, bytes: 40 * 1024 * 1024, json: 600 * 1024, asset: 4 * 1024 * 1024, lines: 12, steps: 24, hotspots: 60, notes: 5000 };
@@ -16,7 +18,12 @@ export const EFFECTS = ['none', 'fade', 'push', 'slideover', 'wipe', 'zoomin', '
   'fire', 'water', 'air', 'earth', 'lightning', 'frost', 'snow', 'clone', 'vortex', 'spiral', 'blade', 'storm', 'twister', 'magma', 'shuriken', 'curl', 'fold', 'draw'];
 /* l/r/u/d = the way the picture travels; h/v = horizontal or vertical. The first entry is the default. */
 export const DIRECTIONS = { push: ['l', 'r', 'u', 'd'], slideover: ['l', 'r', 'u', 'd'], wipe: ['l', 'r', 'u', 'd'], flip: ['h', 'v'], cube: ['l', 'r'], blinds: ['h', 'v'] };
-export const STEP_KINDS = ['zoom', 'spotlight', 'highlight', 'circle', 'arrow', 'blur', 'reveal', 'magnify'];
+export const STEP_KINDS = ['zoom', 'spotlight', 'highlight', 'circle', 'arrow', 'blur', 'reveal', 'magnify', 'click', 'pulse', 'underline', 'strike', 'box', 'note', 'stamp', 'countup'];
+/* How long a step's text may be: a caption or note 80, a stamp 24. A count-up's numbers stay within +-1e12 and show 0 to 3 decimals. */
+export const LABEL_MAX = { stamp: 24 };
+export const labelMax = (kind) => LABEL_MAX[kind] || 80;
+export const COUNT_MAX = 1e12;
+export const OWN_TEXT = ['note', 'stamp'];   // kinds that show their label themselves (the caption bar is for the others)
 export const MAX_MS = 10000;
 export const FONT_NAMES = ['Plus Jakarta Sans', 'Fraunces', 'Space Grotesk', 'Instrument Serif'];
 
@@ -31,6 +38,11 @@ const bad = (m) => Object.assign(new Error(m), { status: 400 });
 export function cleanUrl(u) {
   if (typeof u !== 'string' || u.length > 2000 || /[\u0000-\u001f\u007f\s]/.test(u)) return null;
   try { const x = new URL(u); return ['http:', 'https:', 'mailto:'].includes(x.protocol) ? x.href : null; } catch { return null; }
+}
+/* A count-up step's numbers. Anything that is not a finite number falls back to 0 -> 100; numbers beyond +-1e12 are clamped. */
+export function cleanCount(c) {
+  const o = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+  return { from: num(o.from, -COUNT_MAX, COUNT_MAX, 0), to: num(o.to, -COUNT_MAX, COUNT_MAX, 100), decimals: Math.round(num(o.decimals, 0, 3, 0)), prefix: str(o.prefix, 8), suffix: str(o.suffix, 8) };
 }
 const rect = (r) => {
   if (!r || typeof r !== 'object') return null;
@@ -69,7 +81,11 @@ export function cleanDeck(d, opts = {}) {
     if (DIRECTIONS[effect]) out.transition.direction = DIRECTIONS[effect].includes(t?.direction) ? t.direction : DIRECTIONS[effect][0];
     // a kind from a newer version is kept (and skipped by the player); anything that is not a plain lowercase word is dropped
     const kindOf = (k) => (k === undefined ? 'zoom' : STEP_KINDS.includes(k) ? k : typeof k === 'string' && KIND.test(k) ? k : null);
-    out.steps = (Array.isArray(s.steps) ? s.steps : []).slice(0, LIMITS.steps).map((st) => ({ kind: kindOf(st?.kind), rect: rect(st?.rect), label: str(st?.label, 80) || undefined })).filter((st) => st.rect && st.kind);
+    out.steps = (Array.isArray(s.steps) ? s.steps : []).slice(0, LIMITS.steps).map((st) => {
+      const kind = kindOf(st?.kind), o = { kind, rect: rect(st?.rect), label: str(st?.label, labelMax(kind)) || undefined };
+      if (kind === 'countup') o.count = cleanCount(st?.count);
+      return o;
+    }).filter((st) => st.rect && st.kind);
     if (opts.local || opts.cloud) out.notes = str(s.notes, LIMITS.notes);
     if (out.type === 'image') {
       if (!assets[s.asset]) throw bad(`Slide ${n + 1} is missing its image.`);

@@ -304,8 +304,9 @@ export async function batchSuite({ browser, newPage, shot, ok, sleep, ready, dev
     await shots(page, 'confirm');
     await page.keyboard.press('Tab'); ok(await page.evaluate(() => document.activeElement.id === 'cf-ok'), 'Tab goes to Delete deck');
     await page.keyboard.press('Tab'); ok(await page.evaluate(() => document.activeElement.id === 'cf-cancel'), 'focus stays trapped inside (Tab wraps)');
-    await page.keyboard.press('Escape'); await sleep(300);
-    ok(await page.evaluate(() => !document.querySelector('dialog.confirm-dlg') && document.querySelectorAll('#decklist li').length === 1 && document.activeElement.classList.contains('danger')), 'Esc cancels, the deck stays, focus returns to the Delete button');
+    await page.keyboard.press('Escape'); await waitFn(page, () => !document.querySelector('dialog.confirm-dlg'), undefined, 5000).catch(() => {});
+    const esc = await page.evaluate(() => ({ gone: !document.querySelector('dialog.confirm-dlg'), decks: document.querySelectorAll('#decklist li').length, list: document.getElementById('dlg-decks').open, focus: `${document.activeElement.tagName}.${document.activeElement.className}#${document.activeElement.id}` }));
+    ok(esc.gone && esc.decks === 1 && esc.list && /danger/.test(esc.focus), `Esc cancels, the deck stays, focus returns to the Delete button ${JSON.stringify(esc)}`);
     await page.click('#decklist .btn.danger'); await page.waitForSelector('dialog.confirm-dlg[open]');
     await page.mouse.click(4, 4); await sleep(300);
     ok(await page.evaluate(() => !document.querySelector('dialog.confirm-dlg') && document.querySelectorAll('#decklist li').length === 1), 'a click on the backdrop cancels');

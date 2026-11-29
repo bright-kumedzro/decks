@@ -16,10 +16,10 @@ import { openDeckSync } from './sync.js';
 import { openShare } from './share.js';
 import { initHome } from './home.js';
 import { docToJson } from '/vendor/yjs/doc.js';
-import { cleanDeck, STEP_KINDS, LIMITS, DIRECTIONS } from '../player/schema.js';
+import { cleanDeck, cleanCount, COUNT_MAX, labelMax, STEP_KINDS, LIMITS, DIRECTIONS } from '../player/schema.js';
 import { illo } from './illo.js';
 import { openMenu, closeMenu } from './menu.js';
-import { KIND_INFO, KIND_ORDER, NEW_KINDS, kindLabel } from './kinds.js';
+import { KIND_INFO, KIND_GROUPS, NEW_KINDS, PREVIEW_KINDS, KIND_TEXT, kindLabel } from './kinds.js';
 import { effectPicker, effectName, directionLabel } from './fxpicker.js';
 import { createPeople } from './people.js';
 import { captureCaret, resolveCaret, mergeLines } from './bind.js';
@@ -378,15 +378,16 @@ let previewFocus = null, previewTok = 0, previewT = 0;
 function stopPreview() { previewTok++; clearTimeout(previewT); previewFocus?.destroy(); previewFocus = null; $('edfs').replaceChildren(); }
 async function previewStep(k, kind) {
   stopPreview(); const tok = previewTok, sl = cur(), st = sl?.steps?.[k];
-  if (!st || !NEW_KINDS.includes(kind)) return;
+  if (!st || !PREVIEW_KINDS.includes(kind)) return;
   const m = await import('../player/focus.js'); if (tok !== previewTok) return;
   const step = { ...st, kind }, tones = await m.tones(sl.type === 'image' ? urlOf(sl.asset) : '', [step]); if (tok !== previewTok) return;
   const host = $('edfs');
   const f = previewFocus = m.createFocus(host, { reduced: reduced(), accent: themeOf(deck, sl).accent, source: () => $('content').firstElementChild });
   f.build([step], sl.type === 'statement' ? [themeOf(deck, sl).bg] : tones);
   const reveal = kind === 'reveal';
-  f.update(0, reveal ? -1 : -1, true); host.offsetWidth;
-  previewT = setTimeout(() => { f.update(reveal ? 1 : 0, reveal ? -1 : 0); previewT = setTimeout(() => { if (tok === previewTok) stopPreview(); }, reveal ? 2200 : 2800); }, 450);
+  f.update(0, -1, true); host.offsetWidth;
+  // pulse and count-up take a few seconds to play out; the others are done in about two
+  previewT = setTimeout(() => { f.update(reveal ? 1 : 0, reveal ? -1 : 0); previewT = setTimeout(() => { if (tok === previewTok) stopPreview(); }, reveal ? 2200 : kind === 'pulse' ? 5600 : kind === 'note' || kind === 'stamp' ? 3600 : 2800); }, 450);
 }
 
 /* ---------------- the side panel ---------------- */
@@ -456,20 +457,42 @@ function renderPanel() {
   people.afterPanel();
 }
 
+/* A step changed kind: it keeps what it can (the caption) and gets what the new kind needs (a count-up's numbers, a note's or stamp's text). */
+function setKind(st, id) {
+  const was = KIND_TEXT[st.kind];
+  if (was && st.label === was.fallback) st.label = '';   // the text a note or stamp started with is not a caption for the next kind
+  st.kind = id;
+  if (KIND_TEXT[id] && !st.label) st.label = KIND_TEXT[id].fallback;
+  if (st.label) st.label = st.label.slice(0, labelMax(id));
+  if (id === 'countup') st.count = cleanCount(st.count); else delete st.count;
+}
+/* A count-up's numbers: from, to, decimals, and a prefix and suffix ($, %, k, ...). Typed values are kept within the limits as you type. */
+function countFields(st, k) {
+  const c = st.count || (st.count = cleanCount());
+  const num = (key, label, lo, hi, step) => el('label', { class: 'cf' }, el('span', { text: label }),
+    el('input', { type: 'number', value: c[key], min: lo, max: hi, step, inputMode: 'decimal', 'aria-label': `Count ${label.toLowerCase()} for step ${k + 1}`, onfocus: () => selectStep(k, false),
+      oninput: (e) => { const v = e.target.valueAsNumber; if (Number.isFinite(v)) { c[key] = key === 'decimals' ? Math.round(clamp(v, 0, 3)) : clamp(v, lo, hi); touch(); } } }));
+  const txt = (key, label, hint) => el('label', { class: 'cf' }, el('span', { text: label }),
+    el('input', { type: 'text', value: c[key], maxLength: 8, placeholder: hint, 'aria-label': `Count ${label.toLowerCase()} for step ${k + 1}`, onfocus: () => selectStep(k, false), oninput: (e) => { c[key] = e.target.value; touch(); } }));
+  return el('div', { class: 'count', role: 'group', 'aria-label': `Numbers for step ${k + 1}` }, num('from', 'From', -COUNT_MAX, COUNT_MAX, 'any'), num('to', 'To', -COUNT_MAX, COUNT_MAX, 'any'), num('decimals', 'Decimals', 0, 3, 1), txt('prefix', 'Before', '$'), txt('suffix', 'After', '%'));
+}
+
 function renderSteps() {
   const list = $('steps'); if (!list) return; const sl = cur(); list.replaceChildren();
   sl.steps = sl.steps || [];
   sl.steps.forEach((st, k) => {
     const known = STEP_KINDS.includes(st.kind);
-    const picker = known ? el('div', { class: 'kinds', role: 'group', 'aria-label': `How step ${k + 1} looks` }, ...KIND_ORDER.map((id) => {
+    const kindBtn = (id) => {
       const b = el('button', { type: 'button', class: 'kind', 'data-kind': id, 'aria-pressed': String(id === st.kind), title: KIND_INFO[id].tip,
-        onclick: () => { st.kind = id; touch(); renderSteps(); renderOverlay(); selectStep(k, false); previewStep(k, id); } },
-      el('span', { class: 'ki', 'aria-hidden': 'true' }), el('span', { class: 'kl', text: KIND_INFO[id].label }));
+        onclick: () => { setKind(st, id); touch(); renderSteps(); renderOverlay(); selectStep(k, false); previewStep(k, id); } },
+      el('span', { class: 'ki', 'aria-hidden': 'true' }), el('span', { class: 'kl', text: KIND_INFO[id].label }), NEW_KINDS.includes(id) ? el('span', { class: 'kn', text: 'New' }) : null);
       b.querySelector('.ki').innerHTML = KIND_INFO[id].icon;
       b.addEventListener('pointerenter', () => { if (k === selStep) previewStep(k, id); });
       b.addEventListener('focus', () => { if (k === selStep) previewStep(k, id); });
       return b;
-    })) : null;
+    };
+    const picker = known ? el('div', { class: 'kinds', role: 'group', 'aria-label': `How step ${k + 1} looks` },
+      ...KIND_GROUPS.map((g) => el('div', { class: 'kgroup', role: 'group', 'aria-label': g.name }, el('span', { class: 'kg', 'aria-hidden': 'true', text: g.name }), el('div', { class: 'kg-row' }, ...g.kinds.map(kindBtn))))) : null;
     const li = el('li', { class: 'step' + (k === selStep ? ' sel' : '') + (known ? '' : ' unknown') },
       el('div', { class: 'head' },
         el('span', { class: 'num k-' + st.kind, text: k + 1 }),
@@ -479,7 +502,8 @@ function renderSteps() {
         el('button', { class: 'iconbtn', type: 'button', 'aria-label': `Move step ${k + 1} later`, disabled: k === sl.steps.length - 1, text: '↓', onclick: () => moveStep(k, k + 1) }),
         el('button', { class: 'iconbtn', type: 'button', 'aria-label': `Delete step ${k + 1}`, text: '✕', onclick: () => delStep(k) })),
       picker,
-      known ? el('input', { type: 'text', 'data-fid': 'step' + k, value: st.label || '', placeholder: 'Caption (optional)', maxLength: 80, 'aria-label': `Caption for step ${k + 1}`, onfocus: () => selectStep(k, false), oninput: (e) => { st.label = e.target.value; touch(); } }) : null);
+      known ? el('input', { type: 'text', 'data-fid': 'step' + k, value: st.label || '', placeholder: KIND_TEXT[st.kind]?.hint || 'Caption (optional)', maxLength: labelMax(st.kind), 'aria-label': `${KIND_TEXT[st.kind]?.label || 'Caption'} for step ${k + 1}`, onfocus: () => selectStep(k, false), oninput: (e) => { st.label = e.target.value; touch(); } }) : null,
+      known && st.kind === 'countup' ? countFields(st, k) : null);
     li.addEventListener('click', () => { if (selStep !== k) selectStep(k, false); });
     list.appendChild(li);
   });
@@ -496,7 +520,7 @@ function select(i, o = {}) { if (!o.keepSel && (selSet.size || selMode)) { selSe
 function selectStep(k, rerender = true) {
   const changed = selStep !== k; selStep = k; renderOverlay();
   const items = $('steps')?.children; if (items) [...items].forEach((li, n) => li.classList.toggle('sel', n === k));
-  if (changed) { const st = cur().steps?.[k]; if (st && NEW_KINDS.includes(st.kind)) previewStep(k, st.kind); else stopPreview(); }
+  if (changed) { const st = cur().steps?.[k]; if (st && PREVIEW_KINDS.includes(st.kind)) previewStep(k, st.kind); else stopPreview(); }
 }
 function addStep(rect) { const sl = cur(); sl.steps.push({ kind: 'zoom', rect }); selStep = sl.steps.length - 1; touch(); renderOverlay(); renderSteps(); renderStrip(); }
 function delStep(k) { cur().steps.splice(k, 1); selStep = -1; stopPreview(); touch(); renderOverlay(); renderSteps(); renderStrip(); }

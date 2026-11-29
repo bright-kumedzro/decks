@@ -1,0 +1,54 @@
+/* The focus kinds drawn by marks.js: click, pulse, underline, strike, box, note, stamp, countup. Loaded by marks.js when a slide needs one (so the
+   viewer's own stylesheet stays small). Uses the shared .dk-fs, .dk-svg and .dk-ink rules of viewer.css. */
+.dk-fs .still, .dk-fs .still * { animation: none !important; }   /* an instant state (a slide arriving, a resize) shows where an animation ends */
+/* ---- click, pulse, underline, strike, box, note, stamp, count up (marks.js). Each ends in the state of its `.on` rule: animations only
+   decorate the way there, so reduced motion and instant states (animation: none) show a finished picture. ---- */
+.dk-mk .dk-ink { stroke-width: 9; } .dk-mk .dk-ink2 { stroke-width: 6; }
+.dk-red .dk-ink { stroke: var(--strike, #f0463c); }
+.on > .dk-red .dk-ink, .dk-red.on .dk-ink { transition-duration: .15s, .7s; }
+.dk-ck { width: 0; height: 0; opacity: 0; transition: opacity .3s; } .dk-ck.on { opacity: 1; }
+.dk-ck-c { position: absolute; left: calc(var(--u, 8px) * -1.04); top: calc(var(--u, 8px) * -.62); width: calc(var(--u, 8px) * 5); height: calc(var(--u, 8px) * 5); fill: #fff; stroke: #111; stroke-width: 1.5; stroke-linejoin: round; filter: drop-shadow(0 calc(var(--u, 8px) * .3) calc(var(--u, 8px) * .5) rgba(0, 0, 0, .45)); transform-origin: 21% 12%; }
+.dk-ck-r, .dk-ck-d { position: absolute; left: 0; top: 0; width: calc(var(--u, 8px) * 13); height: calc(var(--u, 8px) * 13); margin: calc(var(--u, 8px) * -6.5) 0 0 calc(var(--u, 8px) * -6.5); border-radius: 50%; border: calc(var(--u, 8px) * .45) solid #fff; box-shadow: 0 0 0 calc(var(--u, 8px) * .14) rgba(20, 20, 50, .5), inset 0 0 0 calc(var(--u, 8px) * .14) rgba(20, 20, 50, .35); opacity: 0; transform: scale(.15); }
+.dk-ck-d { border: 0; background: rgba(255, 255, 255, .9); box-shadow: 0 0 0 calc(var(--u, 8px) * .14) rgba(20, 20, 50, .4); }
+.dk-ck.on .dk-ck-c { animation: dk-ck-go 1.55s both; }
+.dk-ck.on .dk-ck-r { animation: dk-rip 1s cubic-bezier(.15, .7, .3, 1) .86s both; } .dk-ck.on .dk-ck-r2 { animation-delay: 1.02s; }
+.dk-ck.on .dk-ck-d { animation: dk-flash .6s ease-out .86s both; }
+@keyframes dk-ck-go { 0% { opacity: 0; transform: translate(calc(var(--u, 8px) * var(--sx)), calc(var(--u, 8px) * var(--sy))); animation-timing-function: ease-out; } 14% { opacity: 1; } 56% { transform: none; animation-timing-function: ease-in; } 64% { transform: scale(.78); animation-timing-function: ease-out; } 80%, 100% { opacity: 1; transform: none; } }
+@keyframes dk-rip { 0% { opacity: 0; transform: scale(.15); } 8% { opacity: .9; } 100% { opacity: 0; transform: scale(1); } }
+@keyframes dk-flash { 0% { opacity: 0; transform: scale(.1); } 20% { opacity: .5; } 100% { opacity: 0; transform: scale(.55); } }
+.dk-pl { opacity: 0; transition: opacity .25s; } .dk-pl.on { opacity: 1; }
+.dk-pl > * { position: absolute; inset: 0; border-radius: calc(var(--u, 8px) * 1.1); }
+.dk-pl-o, .dk-pl-r { border: calc(var(--u, 8px) * .32) solid var(--hl, #33adff); }
+.dk-pl-g { background: var(--hl, #33adff); opacity: 0; }
+.dk-pl-o { opacity: .55; box-shadow: 0 0 calc(var(--u, 8px) * 1.2) var(--hl, #33adff); } .dk-pl-r { opacity: 0; }
+.dk-pl.on .dk-pl-o { animation: dk-settle 4.9s both; }
+.dk-pl.on .dk-pl-g { animation: dk-glow 1.4s ease-out 3 both; }
+.dk-pl.on .dk-pl-r { animation: dk-ping 1.4s cubic-bezier(.2, .6, .3, 1) var(--d, 0s) 3 both; }
+@keyframes dk-ping { 0% { inset: 0; opacity: 0; } 8% { opacity: .95; } 100% { inset: calc(var(--u, 8px) * -6); opacity: 0; } }
+@keyframes dk-glow { 0% { opacity: .3; } 100% { opacity: 0; } }
+@keyframes dk-settle { 0%, 88% { opacity: 1; } 100% { opacity: .55; } }
+/* the note: a sticky note, a short leader tying it to the box */
+.dk-nt-w > * { position: absolute; }
+.dk-nt-w { inset: 0; opacity: 0; transition: opacity .2s; } .dk-nt-w.on { opacity: 1; }
+.dk-nb { border: calc(var(--u, 8px) * .25) dashed #ffd84a; border-radius: calc(var(--u, 8px) * .8); opacity: 0; transition: opacity .3s; } .on > .dk-nb { opacity: .85; }
+.dk-nl .dk-ink { stroke-width: calc(var(--u, 8px) * .5); } .dk-yel { stroke: #ffd84a; }
+.on > .dk-nl .dk-ink { transition-duration: .15s, .5s; }
+.dk-nd { fill: #ffd84a; stroke: rgba(0, 0, 0, .4); stroke-width: 1.5; opacity: 0; transition: opacity .2s; } .on .dk-nd { opacity: 1; }
+.dk-tight .dk-nl { display: none; }
+.dk-note { position: absolute; padding: calc(var(--u, 8px) * 1.1) calc(var(--u, 8px) * 1.4) calc(var(--u, 8px) * 1.5); background: linear-gradient(165deg, #fff0a0, #ffdc55); color: #2a2410; font: 600 calc(var(--u, 8px) * 2.5)/1.28 system-ui, sans-serif; border-radius: calc(var(--u, 8px) * .25) calc(var(--u, 8px) * .25) calc(var(--u, 8px) * 1.4) calc(var(--u, 8px) * .25); box-shadow: 0 calc(var(--u, 8px) * .15) calc(var(--u, 8px) * .3) rgba(0, 0, 0, .25), 0 calc(var(--u, 8px) * 1) calc(var(--u, 8px) * 2.4) rgba(0, 0, 0, .38); overflow-wrap: anywhere; box-sizing: border-box; opacity: 0; transform: translate(var(--dx, 0), var(--dy, 0)) rotate(var(--rot, -2deg)) scale(.86); transition: opacity .3s .12s, transform .55s cubic-bezier(.2, .9, .25, 1.25) .12s; }
+.dk-note::after { content: ''; position: absolute; right: 0; bottom: 0; width: calc(var(--u, 8px) * 2.2); height: calc(var(--u, 8px) * 2.2); background: linear-gradient(135deg, transparent 50%, rgba(120, 90, 0, .22) 50%); border-bottom-right-radius: calc(var(--u, 8px) * 1.4); }
+.on > .dk-note { opacity: 1; transform: rotate(var(--rot, -2deg)); }
+/* the stamp: slams on, tilted, in an uneven ink */
+.dk-stamp { transform: translate(-50%, -50%) rotate(var(--rot, -6deg)); opacity: 0; transition: opacity .15s; filter: drop-shadow(0 0 .06em rgba(255, 255, 255, .55)) drop-shadow(0 .03em .08em rgba(0, 0, 0, .3)); }
+.dk-stamp.on { opacity: .93; animation: dk-slam .5s cubic-bezier(.3, 0, .2, 1) both; }
+.dk-stamp-t { display: block; white-space: nowrap; padding: .1em .38em; color: #d8322a; font: 900 1em/1.1 system-ui, sans-serif; letter-spacing: .09em; text-transform: uppercase; border: .09em solid currentColor; border-radius: .16em; outline: .035em solid currentColor; outline-offset: .07em; -webkit-mask: var(--ink) 0 0 / 3em 3em; mask: var(--ink) 0 0 / 3em 3em; }
+.dk-fs { --ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.11' numOctaves='3' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -9 6.6'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+@keyframes dk-slam { 0% { opacity: 0; transform: translate(-50%, -50%) rotate(calc(var(--rot, -6deg) - 9deg)) scale(2.5); } 52% { opacity: .95; transform: translate(-50%, -50%) rotate(var(--rot, -6deg)) scale(.9); } 70% { transform: translate(-50%, -50%) rotate(var(--rot, -6deg)) scale(1.04); } 100% { opacity: .93; transform: translate(-50%, -50%) rotate(var(--rot, -6deg)) scale(1); } }
+/* the count-up: the number on a dark card, centred on the box */
+.dk-cu { display: grid; place-items: center; opacity: 0; transform: scale(.94); transition: opacity .3s, transform .45s cubic-bezier(.2, .8, .2, 1); } .dk-cu.on { opacity: 1; transform: none; }
+.dk-cu-c { display: flex; align-items: baseline; justify-content: center; gap: .06em; padding: .12em .34em .16em; border-radius: .22em; background: rgba(12, 12, 12, .84); color: #fff; font: 800 1em/1.1 system-ui, sans-serif; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 .06em .5em rgba(0, 0, 0, .35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); max-width: 100%; box-sizing: border-box; }
+.dk-cu-p, .dk-cu-s { color: rgba(255, 255, 255, .62); font-size: .62em; } .dk-cu-p:empty, .dk-cu-s:empty { display: none; }
+.dk-fs-rm .dk-ck, .dk-fs-rm .dk-pl, .dk-fs-rm .dk-stamp, .dk-fs-rm .dk-cu, .dk-fs-rm .dk-nt-w { transition: opacity .25s; }
+.dk-fs-rm .dk-cu { transform: none; } .dk-fs-rm .dk-note, .dk-fs-rm .dk-note.on { transition: opacity .25s; } .dk-fs-rm .dk-note { transform: rotate(var(--rot, -2deg)); }
+.dk-fs-rm *, .dk-fs-rm *::after { animation: none !important; }
+

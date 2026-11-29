@@ -1,6 +1,6 @@
 // End-to-end in real Chrome (puppeteer-core from ../holeshot). Starts the dev server, drives the editor and the viewer,
 // and writes screenshots to out/shots/. Needs: node scripts/make-pdfs.mjs first (out/*.pdf) and no network: PDF.js and Reveal are served from /vendor (a check fails if any page asks a third party for anything but fonts).
-//   node scripts/e2e.mjs            all checks     node scripts/e2e.mjs editor|present|presenter|cloud|theme|ui|mobile|reduced
+//   node scripts/e2e.mjs            all checks     node scripts/e2e.mjs editor|present|presenter|cloud|theme|ui|mobile|reduced|focus
 import { createRequire } from 'node:module';
 import { mkdirSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -11,6 +11,7 @@ import { cloudSuite } from './e2e-cloud.mjs';
 import { liveSuite } from './e2e-live.mjs';
 import { batchSuite } from './e2e-batch.mjs';
 import { uiSuite, phoneSuite, viewerSuite } from './e2e-ui.mjs';
+import { focusSuite } from './e2e-focus.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(resolve(root, '../holeshot/package.json'));
@@ -417,6 +418,9 @@ try {
     await uctx.close();
     if (process.env.UI_PART !== 'phone') await viewerSuite(common);
   }
+
+  /* ---------------- the eight newer focus kinds ---------------- */
+  if (want('focus') || !only) await focusSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
 
 } finally {
   await browser.close(); await dev.close();

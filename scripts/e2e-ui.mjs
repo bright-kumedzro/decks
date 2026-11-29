@@ -285,7 +285,7 @@ export async function uiSuite({ browser, newPage, shot, ok, sleep, ready, dev, U
   console.log('  step kinds in the editor');
   await page.evaluate(() => window.__editor.select(1)); await sleep(150);
   await page.click('#panel .sec .row .btn:nth-child(2)'); await sleep(200);   // Add step
-  ok(await page.$$eval('#steps .step.sel .kind', (b) => b.map((x) => x.dataset.kind).join()) === 'zoom,spotlight,highlight,circle,arrow,blur,reveal,magnify', 'a selected step offers a compact picker of eight kinds, each with icon and label');
+  ok(await page.$$eval('#steps .step.sel .kind', (b) => b.map((x) => x.dataset.kind).join()) === 'zoom,magnify,spotlight,blur,pulse,click,highlight,circle,box,underline,strike,arrow,reveal,note,stamp,countup', 'a selected step offers a compact picker of sixteen kinds in four groups, each with icon and label');
   ok(await page.$$eval('#steps .step.sel .kind', (b) => b.every((x) => x.querySelector('svg') && x.querySelector('.kl').textContent && x.title)), 'every kind has an icon, a label and a tooltip');
   await SHOT(page, 'step-kinds-1440', 'light'); await SHOT(page, 'step-kinds-1440', 'dark');
   await page.hover('#steps .kind[data-kind=circle]'); await sleep(700);
