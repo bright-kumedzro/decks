@@ -24,7 +24,7 @@ export default async function handler(req, res) {
       if (!(await limit('unsub:' + clientIp(req), 60, 3600_000))) return authPage(res, 429, { title: 'Slow down', message: 'Too many requests. Try again in a minute.' });
       const r = await unsubscribe(u);
       if (!r) return authPage(res, 400, { title: 'This link does not work', message: 'It may be too old, or the deck was deleted.', actions: [{ href: '/', label: 'Open Decks', primary: true }] });
-      return authPage(res, 200, { title: 'No more emails for this deck', message: `You will not get an email when someone opens “${r.title}”. You can turn it back on in the Share dialog, under “Email me when someone views”.`, actions: [{ href: '/', label: 'Open Decks', primary: true }], art: 'not-found' });
+      return authPage(res, 200, { title: 'No more emails for this deck', message: `You will not get an email when someone opens “${r.title}”. You can turn it back on in the Share dialog, under “Emails about views”.`, actions: [{ href: '/', label: 'Open Decks', primary: true }], art: 'not-found' });
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'method' });
     if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });

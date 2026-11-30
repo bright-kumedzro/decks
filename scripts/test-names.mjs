@@ -209,7 +209,7 @@ try {
   {
     await reset();
     const owner = await person('owner@example.com', 'Bright Kumedzro'), editor = await person('editor.ed@example.com', 'Edith Editor'), viewer = await person('invitee.v@example.com', 'Vera Viewer'), plainv = await person('plain.v@example.com');
-    const id = await makeDeck(owner, { general: 'link_view' });
+    const id = await makeDeck(owner, { general: 'link_view' }); await call(owner, 'PATCH', `/api/decks/${id}/settings`, { mode: 'every' });   // the per-viewer email is the "every new viewer" mode
     await share(owner, id, ['editor.ed@example.com'], 'edit'); await share(owner, id, ['invitee.v@example.com', 'plain.v@example.com'], 'view');
     const start = (k, who, extra = {}) => call(who, 'POST', '/api/v', { t: 'start', d: id, k, ...extra }, { 'User-Agent': UA });
     ok((await (await start(key(), viewer)).json()).track, 'a signed-in invited viewer starts a visit');

@@ -5,6 +5,7 @@
      verify:  POST {token}             sign in with the link (GET only forwards to /signin: mail scanners prefetch links)
      logout:  POST {everywhere?}       revokes this session (or every session)
      name:    POST {name, source?}      saves the signed-in person's display name (10 changes a day); { ok, name } or 400 { error: 'name', reason }
+     account / prefs / sessions / export / delete: Account settings (lib/accountroutes.js)
      google:  GET ?next=               starts Continue with Google (the return is api/auth/google/callback.js); 404 until GOOGLE_CLIENT_ID and _SECRET are set
    Responses never reveal whether an email is allowed, how long it took, or which settings are missing. */
 import { waitUntil } from '@vercel/functions';
@@ -17,6 +18,8 @@ import { tell } from '../../lib/pubsub.js';
 import { limit, peek } from '../../lib/limits.js';
 import { beginSession } from '../../lib/signin.js';
 import { audit } from '../../lib/audit.js';
+import * as A from '../../lib/accountroutes.js';
+import { isAdmin } from '../../lib/admin.js';
 import { googleConfigured, googleStart } from '../../lib/google.js';
 import { saveName, nameStep, guessName, NAME_CHANGES_PER_DAY } from '../../lib/names.js';
 import { cleanName } from '../../public/js/doc/name.js';
@@ -48,6 +51,11 @@ export default async function handler(req, res) {
     if (action === 'logout') return await logout(req, res);
     if (action === 'google') return await google(req, res);
     if (action === 'name') return await name(req, res);
+    if (action === 'account') return await A.account(req, res);
+    if (action === 'prefs') return await A.prefs(req, res);
+    if (action === 'sessions') return await A.sessions(req, res);
+    if (action === 'export') return await A.exportData(req, res);
+    if (action === 'delete') return await A.deleteMe(req, res);
     return json(res, 404, { error: 'not found' });
   } catch (e) {
     console.error('auth error', e?.code || e?.message || 'unknown');   // no emails, codes or tokens in logs
@@ -60,7 +68,7 @@ async function me(req, res) {
   if (missing.length) { logMissing(missing); return json(res, 200, { configured: false, email: null }); }
   const u = await currentUser(req);
   // `name`: what others see (the chosen name, else the guess from the address); `nameSet`: the person has confirmed one; `nameStep`: 'required' | 'offer' | null (lib/names.js)
-  return json(res, 200, { configured: true, email: u?.email || null, owner: !!u?.owner, google: googleConfigured(), ...(u ? { name: nameFor(u.email, u.name), nameSet: !!u.nameSetAt, nameStep: nameStep(u), guess: guessName(u.email) } : {}) });
+  return json(res, 200, { configured: true, email: u?.email || null, owner: !!u?.owner, admin: isAdmin(u), google: googleConfigured(), ...(u ? { name: nameFor(u.email, u.name), nameSet: !!u.nameSetAt, nameStep: nameStep(u), guess: guessName(u.email) } : {}) });
 }
 
 async function request(req, res) {

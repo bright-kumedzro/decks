@@ -7,6 +7,7 @@ import { illo } from './illo.js';
 import { createSelect } from '../ui/select.js';
 import { confirmDialog } from '../ui/confirm.js';
 import { ago } from './home.js';
+import { proControls } from './pro.js';
 
 const RANGES = [{ value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }, { value: '90', label: 'Last 90 days' }, { value: '0', label: 'All time (12 months kept)' }];
 const DEVICES = { phone: 'Phone', tablet: 'Tablet', desktop: 'Computer' };
@@ -49,16 +50,11 @@ export async function renderAnalytics({ root, id, title, role, go, toast, onShar
   const owner = role === 'owner';
   let days = '30', data = null, more = null;
   const back = el('a', { class: 'btn ghost sm', href: `/e/${id}`, id: 'an-back', text: '‹ Back to the deck', onclick: (e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); go(`/e/${id}`); } } });
-  const pro = el('span', { class: 'pro-badge', text: 'Pro soon' });
-  const join = el('button', { class: 'btn sm', type: 'button', id: 'an-pro', text: 'Join the Pro list' });
-  const joined = el('span', { class: 'muted small', id: 'an-listed', text: "You're on the list", hidden: true });
-  join.onclick = async () => {
-    join.disabled = true;
-    try { await api('POST', '/api/decks/waitlist', {}); join.hidden = true; joined.hidden = false; toast?.("You're on the list"); } catch { join.disabled = false; toast?.('Could not join the list. Try again.'); }
-  };
+  const pro = proControls({ toast });
+  pro.join.hidden = true;   // until the server says whether this person is an admin or already listed
   const rangeSel = createSelect({ options: RANGES, value: days, label: 'Time range', id: 'an-range', className: 'sm', onChange: (v) => { days = v; load(); } });
   const head = el('div', { class: 'home-head an-head' }, el('div', { class: 'an-t' }, back, el('h1', { id: 'an-h', text: 'Analytics' }), el('p', { class: 'muted', id: 'an-sub', text: title || '' })),
-    el('div', { class: 'home-acts an-acts' }, pro, join, joined, rangeSel.el));
+    el('div', { class: 'home-acts an-acts' }, pro.badge, pro.join, pro.thanks, rangeSel.el));
   const body = el('div', { id: 'an-body', 'aria-live': 'polite' });
   root.replaceChildren(el('div', { class: 'home-in an' }, head, body));
   document.title = `Analytics · ${title || 'Deck'} · Decks`;
@@ -97,7 +93,7 @@ export async function renderAnalytics({ root, id, title, role, go, toast, onShar
   }
   async function load() {
     body.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
-    try { data = await api('GET', `/api/decks/${id}/analytics?days=${days}`); more = data.more; if (data.pro.listed) { join.hidden = true; joined.hidden = false; } paint(); }
+    try { data = await api('GET', `/api/decks/${id}/analytics?days=${days}`); more = data.more; pro.set(data.pro); paint(); }
     catch (e) { body.replaceChildren(el('p', { class: 'err', role: 'alert', text: e.status === 403 ? 'Only the owner and editors can see analytics.' : 'Could not load analytics. Try again.' })); }
   }
   async function loadMore() {

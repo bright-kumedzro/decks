@@ -15,6 +15,8 @@ import { focusSuite } from './e2e-focus.mjs';
 import { passkeySuite } from './e2e-passkeys.mjs';
 import { analyticsSuite } from './e2e-analytics.mjs';
 import { namesSuite } from './e2e-names.mjs';
+import { settingsSuite } from './e2e-settings.mjs';
+import { toolsSuite } from './e2e-tools.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(resolve(root, '../holeshot/package.json'));
@@ -31,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = async (page, name) => { await page.screenshot({ path: resolve(SHOTS, name + '.png') }); console.log('  shot', name); };
 
 const PORT = +process.env.E2E_PORT || 3111, URL0 = `http://localhost:${PORT}`;
-const dev = await startDev({ port: PORT, quiet: true, env: { ALLOWED_OWNERS: 'bright@example.com,ama.mensah@example.com,kwame.owusu@example.com,old.account@example.com,second.editor@example.com', GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret' } });
+const dev = await startDev({ port: PORT, quiet: true, env: { ADMIN_EMAILS: 'admin.only@example.com', ALLOWED_OWNERS: 'bright@example.com,sara.settings@example.com,tom.settings@example.com,ama.mensah@example.com,kwame.owusu@example.com,old.account@example.com,second.editor@example.com', GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'test-secret' } });
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', protocolTimeout: 240000,
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--autoplay-policy=no-user-gesture-required'],
@@ -143,7 +145,7 @@ try {
     await page.click('.sl:nth-child(4) .sl-btn');
     await sleep(300);
     const box = await page.$eval('#ov', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
-    const drag = async (fx, fy, tx, ty) => { await page.mouse.move(box.x + box.w * fx, box.y + box.h * fy); await page.mouse.down(); await page.mouse.move(box.x + box.w * ((fx + tx) / 2), box.y + box.h * ((fy + ty) / 2), { steps: 4 }); await page.mouse.move(box.x + box.w * tx, box.y + box.h * ty, { steps: 4 }); await page.mouse.up(); };
+    const drag = async (fx, fy, tx, ty) => { await page.click('#tool-draw'); await page.mouse.move(box.x + box.w * fx, box.y + box.h * fy); await page.mouse.down(); await page.mouse.move(box.x + box.w * ((fx + tx) / 2), box.y + box.h * ((fy + ty) / 2), { steps: 4 }); await page.mouse.move(box.x + box.w * tx, box.y + box.h * ty, { steps: 4 }); await page.mouse.up(); };
     await drag(0.07, 0.42, 0.37, 0.7);
     await drag(0.38, 0.42, 0.68, 0.7);
     d = await deckOf(page);
@@ -431,6 +433,8 @@ try {
   /* ---------------- viewer analytics, links, gate, privacy ---------------- */
   if (want('analytics') || !only) await analyticsSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
   if (want('names') || !only) await namesSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
+  if (want('settings') || !only) await settingsSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
+  if (want('tools') || !only) await toolsSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });
 
   /* ---------------- the eight newer focus kinds ---------------- */
   if (want('focus') || !only) await focusSuite({ browser, newPage, shot, ok, sleep, ready, dev, URL0 });

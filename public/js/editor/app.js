@@ -12,10 +12,11 @@ import { playTransition } from '../player/fx.js';
 import { createPlayer, playable } from '../player/player.js';
 import { stageSync } from '../player/sync.js';
 import { account, refreshAccount, signInDialog, paintAccountButton, api, maskEmail, avatar, onAccount } from './account.js';
-import { passkeysSupported } from '../passkeys.js';
-import { markSignedIn, maybeOfferPasskey, resumeAddPasskey, passkeysDialog } from './passkeyui.js';
-import { requireName, maybeOfferName, nameDialog } from './name.js';
-import { listPasskeys, removePasskey } from '../passkeys.js';
+import { markSignedIn, maybeOfferPasskey, resumeAddPasskey } from './passkeyui.js';
+import { requireName, maybeOfferName } from './name.js';
+import { renderAccount } from './accountpage.js';
+import { POINTER } from './people.js';
+
 import { openDeckSync } from './sync.js';
 import { openShare } from './share.js';
 import { renderAnalytics } from './analytics.js';
@@ -59,7 +60,7 @@ const ICON = {
   present: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 21h8M12 16v5"/>'),
 };
 
-let deck = null, sel = 0, selStep = -1, drawing = matchMedia('(pointer: fine)').matches, saveT = 0, saving = Promise.resolve();
+let deck = null, sel = 0, selStep = -1, drawing = false, saveT = 0, saving = Promise.resolve();
 let cloud = null;   // the open account deck: { id, role, sync, meta } (null for a deck that only lives on this device)
 const blobs = new Map();   // asset id -> { blob, url }
 /* multi-select in the filmstrip: slide ids (empty = nothing selected, the filmstrip behaves as before); anchorId = where a Shift range starts;
@@ -324,10 +325,15 @@ function renderStage() {
     const s = statementEl(sl, th); s.querySelectorAll('.dk-ln').forEach((l) => l.classList.add('on')); content.appendChild(s);
     renderOverlay();
   }
+  drawHint();
+  syncTool(); syncPresence(); people.afterStage();
+}
+
+function drawHint() {
+  const sl = cur(); if (!sl) return;
   $('draw-hint').textContent = sl.type === 'pending' ? '' : sl.type === 'image'
-    ? (drawing ? 'Drag on the slide to add a focus step. Pick how it looks in the panel on the right.' : 'Drawing is off. Press "Add step" in the panel, or turn drawing on, then drag on the slide.')
-    : (drawing ? 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it. Drag on the slide to add a focus step after the lines.' : 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it.');
-  syncPresence(); people.afterStage();
+    ? (drawing ? 'Drag on the slide to draw a focus step. Esc cancels.' : 'Click a focus step to edit it. Press D, or choose Draw focus step on the slide, to add one.')
+    : (drawing ? 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it. Drag on the slide to draw a focus step after the lines. Esc cancels.' : 'Each line appears on its own when you advance. Wrap a word in *stars* to colour it. Press D to draw a focus step.');
 }
 
 function renderOverlay() {
@@ -358,9 +364,32 @@ function stepKey(e, k) {
   touch(); renderOverlay(); $('ov').querySelectorAll('.stepbox')[k]?.focus();
 }
 
+/* The tool switch on the stage: Select (default, nothing is drawn by accident) or Draw focus step (D). The chosen tool stays until it is changed (the buttons, V or D).
+   V, D and Esc (which only cancels a drag in progress) work when nobody is typing and no dialog or menu is open. */
+const TOOL_DRAW = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="13" height="13" rx="2" stroke-dasharray="3 2.4"/><path d="M19 3.5v6M16 6.5h6"/></svg>';
+const tools = el('div', { class: 'tools', id: 'tools', role: 'group', 'aria-label': 'Slide tool', hidden: true });
+const toolBtn = (id, label, tip, icon, onclick) => { const b = el('button', { type: 'button', class: 'tool', id, 'aria-pressed': 'false', 'aria-label': tip, title: tip, onclick }, el('span', { class: 'tool-i', 'aria-hidden': 'true' }), el('span', { text: label })); b.firstChild.innerHTML = icon; return b; };   // icons are static strings from this file and people.js
+const bSelect = toolBtn('tool-select', 'Select', 'Select (V)', POINTER, () => setTool('select'));
+const bDraw = toolBtn('tool-draw', 'Draw', 'Draw focus step (D)', TOOL_DRAW, () => setTool('draw'));
+tools.append(bSelect, bDraw);
+$('stage').append(tools);
+let abortDraw = () => false;   // cancels a drag in progress; true when there was one
+const toolOn = () => !!deck && ['image', 'statement'].includes(cur()?.type) && !$('app').hidden;
+function syncTool() {
+  tools.hidden = !toolOn();
+  bSelect.setAttribute('aria-pressed', String(!drawing)); bDraw.setAttribute('aria-pressed', String(drawing));
+  $('ov').classList.toggle('draw', drawing && toolOn());
+}
+function setTool(mode) {
+  const want = mode === 'draw'; if (!want) abortDraw();
+  drawing = want; syncTool();
+  if (cur() && cur().type !== 'pending') { renderOverlay(); drawHint(); }
+}
+
 /* drawing a focus box */
 {
   const ov = $('ov'); let start = null, tmp = null;
+  abortDraw = () => { const was = !!start; start = null; tmp?.remove(); tmp = null; return was; };
   const norm = (e) => { const r = ov.getBoundingClientRect(); return { x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) }; };
   ov.addEventListener('pointerdown', (e) => {
     if (!drawing || !['image', 'statement'].includes(cur()?.type) || e.target !== ov || e.button) return;
@@ -377,6 +406,9 @@ function stepKey(e, k) {
   };
   ov.addEventListener('pointerup', end); ov.addEventListener('pointercancel', () => { start = null; tmp?.remove(); });
 }
+
+$('stage').addEventListener('dragstart', (e) => e.preventDefault());   // a drag on the slide in Select is not a drag of the slide's picture or text (the page would take it as a file drop)
+$('stage').addEventListener('click', (e) => { if (!drawing && selStep >= 0 && !e.target.closest('.stepbox, .tools')) selectStep(-1); });   // Select: an empty click deselects
 
 /* A short live preview of a step kind on the stage (hover or pick a kind, or select a step). */
 let previewFocus = null, previewTok = 0, previewT = 0;
@@ -452,8 +484,7 @@ function renderPanel() {
     const list = el('ol', { class: 'steps', id: 'steps' });
     p.appendChild(sec('Focus steps',
       el('p', { class: 'muted small', text: sl.type === 'statement' ? 'After the last line, each advance plays the next step.' : 'Each advance moves to the next step, then back to the whole slide.' }),
-      el('div', { class: 'row' }, el('button', { class: 'btn sm', type: 'button', 'aria-pressed': String(drawing), text: 'Draw on slide', onclick: (e) => { drawing = !drawing; e.currentTarget.setAttribute('aria-pressed', String(drawing)); renderStage(); } }),
-        el('button', { class: 'btn sm', type: 'button', text: 'Add step', onclick: () => addStep({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }) })), list));
+      el('div', { class: 'row' }, el('button', { class: 'btn sm', type: 'button', text: 'Add step', onclick: () => addStep({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }) }), el('span', { class: 'muted small', text: 'Or use Draw focus step on the slide (D).' })), list));
     renderSteps();
   }
 
@@ -689,6 +720,12 @@ document.addEventListener('keydown', (e) => {
   const onStrip = e.target.closest?.('.sl, .sl-add, .selbar');
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && e.target.closest?.('.sl, .sl-add')) { e.preventDefault(); selectAll(); return; }
   if (e.ctrlKey || e.metaKey) return;
+  if (toolOn() && !e.altKey && !e.shiftKey && !document.querySelector('.menu-layer') && !inField(e.target)) {   // tools: V select, D draw, Esc cancels drawing
+    const k = e.key.toLowerCase();
+    if (k === 'v' && !e.repeat) { e.preventDefault(); setTool('select'); return; }
+    if (k === 'd' && !e.repeat) { e.preventDefault(); setTool('draw'); return; }
+    if (e.key === 'Escape' && abortDraw()) { e.preventDefault(); return; }   // only the drag in progress; the tool stays
+  }
   if (e.key === 'Escape' && (selSet.size || selMode) && !inField(e.target)) { e.preventDefault(); clearSel(); return; }
   // Alt + arrows moves the selected slide (up and down in the column, left and right in the sideways strip)
   if (e.altKey && !e.shiftKey && (onStrip || e.target === document.body || e.target.closest?.('.ed-stage'))) {
@@ -1108,7 +1145,7 @@ async function hydrateAssets(id, assets) {
 function setMode(m) {
   document.body.dataset.mode = m;
   $('btn-analytics').hidden = true;   // shown again once a cloud deck is open (enterEditor)
-  $('home').hidden = m !== 'home'; $('analytics').hidden = m !== 'analytics'; $('app').hidden = m === 'home' || m === 'analytics';
+  $('home').hidden = m !== 'home'; $('analytics').hidden = m !== 'analytics'; $('account').hidden = m !== 'account'; $('app').hidden = m === 'home' || m === 'analytics' || m === 'account';
   if (m === 'home') { document.title = 'Your decks · Decks'; $('saved').textContent = ''; $('saved').dataset.state = ''; }
 }
 async function leaveEditor() {
@@ -1345,16 +1382,7 @@ async function purgeCache() {
   for (const id of ids) { try { indexedDB.deleteDatabase('decks-y:' + id); await store.deleteDeck(id); localStorage.removeItem('decks:meta:' + id); } catch {} }
   try { localStorage.removeItem('decks:cloudids'); localStorage.removeItem('decks:me'); } catch {}
 }
-async function signOut(everywhere = false) {
-  if (everywhere) {
-    // a passkey signs in again at once, so "all devices" on its own is not a clean break: say so and offer to remove them too
-    let n = 0; try { n = (await listPasskeys()).length; } catch {}
-    const yes = await confirmDialog({ title: 'Sign out of all devices?', danger: false, confirm: 'Sign out of all devices',
-      message: n ? 'Every device is signed out, this one too. Your passkeys stay: they can sign in again. Remove them as well if you think someone else has access.' : 'Every device is signed out, this one too.',
-      ...(n ? { extra: 'Remove passkeys and sign out' } : {}) });
-    if (!yes) return;
-    if (yes === 'extra') { try { for (const p of await listPasskeys()) await removePasskey(p.id); } catch {} }
-  }
+async function signOut(everywhere = false) {   // this device; "all devices" lives on the Profile page (Devices)
   await leaveEditor();
   try { await api('POST', '/api/auth/logout', everywhere ? { everywhere: true } : {}); } catch {}
   await purgeCache();
@@ -1368,12 +1396,9 @@ function paintAccount() {
     onMenu: (anchor) => openMenu(anchor, [
       ...(account.nameSet ? [{ label: account.name, disabled: true }] : []),
       { label: account.email, disabled: true },
-      { label: 'Your name…', onSelect: () => nameDialog({ toast }) },
-      { label: 'Your decks', onSelect: () => go('/') },
-      ...(passkeysSupported() ? [{ label: 'Passkeys…', onSelect: () => passkeysDialog({ toast }) }] : []),
+      { label: 'Profile', onSelect: () => go('/account') },
       'sep',
       { label: 'Sign out', onSelect: () => signOut() },
-      { label: 'Sign out of all devices', onSelect: () => signOut(true) },
     ], { label: 'Account', align: 'end' }),
   });
   $('btn-signin') && ($('btn-signin').hidden = false);
@@ -1400,8 +1425,9 @@ async function afterSignIn() {
   const hit = moved.find((m) => m.from === last);
   const next = new URLSearchParams(location.search).get('next');
   if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) { location.assign(next); return; }
-  if (hit) await go(`/e/${hit.to}`, true); else await go('/', true);
-  if (!(await resumeAddPasskey({ toast })) && !maybeOfferName({ toast })) maybeOfferPasskey({ toast });
+  let back = false; try { back = sessionStorage.getItem('decks:acct-delete') === '1'; } catch {}   // Google took the person away while they confirmed it is them to delete the account: back to Profile
+  if (back) await go('/account', true); else if (hit) await go(`/e/${hit.to}`, true); else await go('/', true);
+  if (!(await resumeAddPasskey({ go })) && !maybeOfferName({ toast })) maybeOfferPasskey({ toast, go });
 }
 async function claimLocal() {
   if (!account.email || !account.owner) return [];
@@ -1452,7 +1478,19 @@ async function showAnalytics(id) {
   setMode('analytics');
   await renderAnalytics({ root: $('analytics'), id, title: meta.title, role: meta.role, go, toast, onShare: () => openShare({ id, title: meta.title, role: meta.role, toast }) });
 }
+async function showAccount() {
+  await leaveEditor();
+  setMode('account');
+  const root = $('account');
+  if (!account.email) {
+    root.replaceChildren(el('div', { class: 'home-in need' }, el('h1', { id: 'acct-h', text: 'Profile' }), el('p', { class: 'muted', text: 'Sign in to manage your account.' }),
+      el('p', { class: 'drop-actions' }, el('button', { class: 'btn primary', type: 'button', id: 'acct-signin', text: 'Sign in', onclick: async () => { if (await startSignIn({ reason: 'Sign in to manage your account.' })) showAccount(); } }))));
+    return;
+  }
+  await renderAccount({ root, go, toast, onSignOutAll: () => signOut(true), onDeleted: async () => { await purgeCache(); await refreshAccount(); paintAccount(); } });
+}
 async function route() {
+  if (/^\/account\/?$/.test(location.pathname)) return showAccount();
   const an = /^\/e\/([A-Za-z0-9_-]{16})\/analytics\/?$/.exec(location.pathname);
   if (an) return showAnalytics(an[1]);
   const m = /^\/e\/([A-Za-z0-9_-]{16})\/?$/.exec(location.pathname);
@@ -1487,6 +1525,6 @@ async function route() {
   if (params.get('signin') === 'done') {   // back from Google (api/auth/google/callback): carry on exactly as after the code dialog
     if (account.email) await afterSignIn(); else history.replaceState(null, '', '/');
   }
-  if (!(await resumeAddPasskey({ toast })) && !maybeOfferName({ toast })) maybeOfferPasskey({ toast });   // the name card first; the passkey offer waits for the next page
+  if (!(await resumeAddPasskey({ go })) && !maybeOfferName({ toast })) maybeOfferPasskey({ toast, go });   // the name card first; the passkey offer waits for the next page
   if (params.get('signin') === '1' && account.email) { const next = params.get('next'); if (next && /^\/(d|e)\/[A-Za-z0-9_-]{16}$/.test(next)) location.replace(next); }
 })();

@@ -80,7 +80,7 @@ async function register(req, res) {
   track('passkey_added', u.id);
   audit(req, { action: 'passkey.added', targetKind: 'passkey', targetId: short(rec.id), user: u });
   // tell the account holder (never blocks or fails the registration)
-  waitUntil((async () => { try { await sendMail({ to: u.email, ...passkeyAddedEmail({ name: cleanName(b.name), when: Date.now(), link: APP_URL(), person: u.name }) }); } catch (e) { console.error('mail error', e?.message); } })());
+  waitUntil((async () => { try { await sendMail({ to: u.email, ...passkeyAddedEmail({ name: cleanName(b.name), when: Date.now(), link: APP_URL() + '/account#passkeys', person: u.name }) }); } catch (e) { console.error('mail error', e?.message); } })());
   return json(res, 200, { ok: true, passkeys: await listPasskeys(u.id) });
 }
 

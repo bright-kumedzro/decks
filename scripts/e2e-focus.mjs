@@ -48,6 +48,7 @@ export async function focusSuite({ browser, newPage, shot, ok, sleep, ready, dev
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await sleep(120); await page.mouse.up(); await sleep(60);
   };
   const drag = async (page, r) => {
+    await page.click('#tool-draw');   // Select is the default tool: Draw focus step for one box
     const b = await (await page.$('#ov')).boundingBox(), x0 = b.x + r.x * b.width, y0 = b.y + r.y * b.height, x1 = x0 + r.w * b.width, y1 = y0 + r.h * b.height;
     await page.mouse.move(x0, y0); await page.mouse.down(); await sleep(60); await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, { steps: 4 }); await page.mouse.move(x1, y1, { steps: 4 }); await sleep(60); await page.mouse.up(); await sleep(150);
   };

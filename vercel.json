@@ -18,6 +18,10 @@
       "destination": "/api/d?id=:id&l=:l"
     },
     {
+      "source": "/account",
+      "destination": "/"
+    },
+    {
       "source": "/e/:id/analytics",
       "destination": "/"
     },
@@ -27,12 +31,24 @@
     }
   ],
   "functions": {
-    "api/ws.js": { "maxDuration": 300 }
+    "api/ws.js": {
+      "maxDuration": 300
+    }
   },
   "schedules": {
     "cleanup": {
       "schedule": "0 3 * * *",
       "path": "/api/cleanup",
+      "requestMethod": "GET"
+    },
+    "digest": {
+      "schedule": "0 7 * * *",
+      "path": "/api/digest",
+      "requestMethod": "GET"
+    },
+    "digest_late": {
+      "schedule": "30 7 * * *",
+      "path": "/api/digest",
       "requestMethod": "GET"
     }
   },

@@ -221,6 +221,7 @@ try {
   {
     await reset();
     const N = await makeDeck(owner, { general: 'link_view' });
+    await call(owner, 'PATCH', `/api/decks/${N}/settings`, { mode: 'every' });   // the per-viewer email is the "every new viewer" mode (the default only mails named links and entered emails)
     const before = mailsTo('owner@example.com').length;
     const k1 = key();
     await start(N, k1);
@@ -236,18 +237,18 @@ try {
     const unsub = /api\/v\?u=([^\s"&]+)/.exec(m1[0].text)?.[1];
     ok(unsub && /api\/v\?u=/.test(m1[0].html), 'the email carries a one-click unsubscribe link (text and HTML)');
     const bad = await fetch(`${URL0}/api/v?u=${unsub.slice(0, -3)}AAA`);
-    ok(bad.status === 400 && (await sql`SELECT notify FROM deck_settings WHERE deck_id = ${N}`).length === 0, 'a link with a wrong signature does nothing');
+    ok(bad.status === 400 && (await sql`SELECT notify_mode FROM deck_settings WHERE deck_id = ${N}`)[0].notify_mode === 'every', 'a link with a wrong signature does nothing');
     const wrongScope = sign({ d: N, exp: Date.now() + 1e9 }, 'login');
     ok((await fetch(`${URL0}/api/v?u=${encodeURIComponent(wrongScope)}`)).status === 400, 'a token signed for another purpose does nothing');
     const good = await fetch(`${URL0}/api/v?u=${unsub}`);
-    ok(good.status === 200 && /No more emails/.test(await good.text()) && (await sql`SELECT notify FROM deck_settings WHERE deck_id = ${N}`)[0].notify === false, 'the real link turns notifications off, no sign-in needed');
+    ok(good.status === 200 && /No more emails/.test(await good.text()) && (await sql`SELECT notify, notify_mode FROM deck_settings WHERE deck_id = ${N}`)[0].notify_mode === 'off', 'the real link turns notifications off (mode "off"), no sign-in needed');
     const n0 = mailsTo('owner@example.com').length;
     await start(N, key());
     ok(mailsTo('owner@example.com').length === n0 && (await visitsOf(N)).length === 5, 'once off: visits still count, no email');
-    ok((await (await call(owner, 'PATCH', `/api/decks/${N}/settings`, { notify: true })).json()).notify === true, 'the owner switches it back on in Share');
+    ok((await (await call(owner, 'PATCH', `/api/decks/${N}/settings`, { mode: 'every' })).json()).mode === 'every', 'the owner switches it back on in Share');
     // flood protection
     await reset();
-    const F = await makeDeck(owner, { general: 'link_view' }), nf = mailsTo('owner@example.com').length;
+    const F = await makeDeck(owner, { general: 'link_view' }); await call(owner, 'PATCH', `/api/decks/${F}/settings`, { mode: 'every' }); const nf = mailsTo('owner@example.com').length;
     for (let i = 0; i < CAPS.notifyDeckDay + 5; i++) await start(F, key());
     ok(mailsTo('owner@example.com').length - nf === CAPS.notifyDeckDay, `at most ${CAPS.notifyDeckDay} notification emails per deck per day, however many viewers`);
   }
@@ -463,7 +464,7 @@ try {
     await patch({ askEmail: false }); ok((await last('link.ask_email_changed')).details.ask_email === false, 'toggling the gate writes link.ask_email_changed');
     await patch({ name: 'Another' }); ok(await count('link.renamed') === 1, 'a save that changes nothing writes nothing');
     await call(own, 'PATCH', `/api/decks/${did}/settings`, { notify: false }, H); await settle();
-    ok((await last('settings.notify_changed')).details.notify === false, 'the notification switch writes settings.notify_changed');
+    ok((await last('settings.notify_changed')).details.mode === 'off', 'the notification setting writes settings.notify_changed (the mode only)');
     await call(own, 'PATCH', `/api/decks/${did}/settings`, { askEmail: true }, H); await settle();
     ok((await last('settings.gate_changed')).details.ask_email === true, 'the general-link gate writes settings.gate_changed');
     const sv0 = await (await post({ t: 'start', d: did, k: key() }, { ...H })).json();

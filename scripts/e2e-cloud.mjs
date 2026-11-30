@@ -287,7 +287,8 @@ export async function cloudSuite({ browser, newPage, shot, ok, sleep, ready, dev
   {
     const { page } = await newPage({ ctx: ctxA, viewport: { width: 1000, height: 520 } });
     await page.goto(`${URL0}/e/${cloudId}`, { waitUntil: 'networkidle2' }); await ready(page);
-    await page.click('#btn-share'); await page.waitForSelector('#sh-access'); await page.evaluate(() => { const d = document.getElementById('dlg-share'); d.scrollTop = d.scrollHeight; });
+    await page.click('#btn-share'); await page.waitForSelector('#sh-access'); await sleep(1000);   // the dialog finishes loading its links and settings (it grows) before it is scrolled
+    await page.evaluate(() => { document.getElementById('sh-access').scrollIntoView({ block: 'end' }); });   // the dropdown sits at the bottom edge of the window, so its list must flip above
     await sleep(300); await page.click('#sh-access'); await sleep(250);
     const r = await page.evaluate(() => { const b = document.getElementById('sh-access').getBoundingClientRect(), l = document.querySelector('.sel-list').getBoundingClientRect(); return { above: l.bottom <= b.top + 1, below: l.top >= b.bottom - 1, inView: l.top >= 0 && l.bottom <= innerHeight }; });
     ok(r.inView && (r.above || r.below), `the listbox stays inside the window (flips above when there is no room below: ${JSON.stringify(r)})`);

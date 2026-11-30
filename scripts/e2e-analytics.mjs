@@ -92,19 +92,19 @@ export async function analyticsSuite({ browser, newPage, shot, ok, sleep, ready,
     const n0 = (await visits(D)).length, reqs = [];
     P.on('request', (r) => { if (r.url().endsWith('/api/v')) reqs.push(1); });
     await P.goto(`${URL0}/d/${D}`, { waitUntil: 'networkidle2' }); await ready(P); await sleep(800);
-    ok((await visits(D)).length === n0 && reqs.length === 0 && !(await P.$('.dk-note')), 'Do Not Track: no request to /api/v, no rows, no notice');
+    ok((await visits(D)).length === n0 && reqs.length === 0 && await waitFor(() => P.$('.dk-note')) && /Your browser asked not to be tracked, so nothing is recorded/.test(await P.$eval('.dk-note', (n) => n.textContent)) && !(await P.$('#dk-notrack')) && !!(await P.$('.dk-note a[href="/privacy"]')), 'Do Not Track: no request to /api/v and no rows, and the notice says so (with Privacy, no "Don\'t track me" button)');
     await ctx.close();
     const c2 = await browser.createBrowserContext();
     const G = await human(c2);
     await G.evaluateOnNewDocument(() => { Object.defineProperty(navigator, 'globalPrivacyControl', { get: () => true }); });
     await G.goto(`${URL0}/d/${D}`, { waitUntil: 'networkidle2' }); await ready(G); await sleep(800);
-    ok((await visits(D)).length === n0, 'Global Privacy Control: no rows');
+    ok((await visits(D)).length === n0 && await waitFor(() => G.$('.dk-note')) && /asked not to be tracked/.test(await G.$eval('.dk-note', (n) => n.textContent)), 'Global Privacy Control: no rows, and the same notice');
     await c2.close();
   }
   {   // the owner opening their own deck is not counted
     const n0 = (await visits(D)).length;
     await O.goto(`${URL0}/d/${D}`, { waitUntil: 'networkidle2' }); await ready(O); await sleep(1000);
-    ok((await visits(D)).length === n0 && !(await O.$('.dk-note')), 'the owner viewing their own deck is not counted and sees no notice');
+    ok((await visits(D)).length === n0 && await waitFor(() => O.$('.dk-note')) && /^Preview: viewers see a notice here\. Your own views aren't counted/.test(await O.$eval('.dk-note', (n) => n.textContent)) && !(await O.$('#dk-notrack')), 'the owner viewing their own deck is not counted and sees the notice as a preview');
   }
 
   /* --- links: the gate, an expired link --- */
@@ -169,7 +169,7 @@ export async function analyticsSuite({ browser, newPage, shot, ok, sleep, ready,
     await themed(O, 'analytics');
     await O.evaluate(() => document.documentElement.dataset.theme = 'light');
     if (label === '1440') {
-      await O.click('#an-pro'); ok(await waitFor(() => O.$eval('#an-listed', (n) => !n.hidden)), 'Join the Pro list shows "You\'re on the list"');
+      await O.click('#an-pro'); ok(await waitFor(() => O.$eval('#an-listed', (n) => !n.hidden && n.textContent === "Thanks! We'll email you when Pro launches. Analytics stays free during the beta.")), 'Join the Pro list shows the thanks text');
       ok((await dev.sql`SELECT count(*)::int AS n FROM pro_waitlist`)[0].n === 1, 'and the account is on the list');
       await O.click('#an-range'); await sleep(200); await O.mouse.move(0, 0);
       const opt = await O.evaluateHandle(() => [...document.querySelectorAll('[role=option]')].find((o) => /Last 7 days/.test(o.textContent)));
@@ -216,7 +216,7 @@ export async function analyticsSuite({ browser, newPage, shot, ok, sleep, ready,
   for (const [label, vp] of [['1440', DESK], ['390', PHONE]]) {
     await O.setViewport(vp); await O.goto(`${URL0}/e/${S}`, { waitUntil: 'networkidle2' }); await ready(O);
     await O.click('#btn-share'); await O.waitForSelector('#sh-addlink', { timeout: 15000 });
-    ok(!!(await O.$('#sh-notify-views')) && await O.$eval('#sh-notify-views', (i) => i.checked), `${label}: Share has "Email me when someone views", on by default`);
+    ok(!!(await O.$('#sh-notify-mode')) && await O.$eval('#sh-notify-mode', (b) => /Named links \+ daily summary/.test(b.textContent)), `${label}: Share has "Emails about views", on "Named links + daily summary" by default`);
     ok(await O.evaluate(() => document.querySelectorAll('select').length) === 0, `${label}: no native select in the dialog`);
     await O.click('#sh-addlink');
     await O.type('#lk-new input[type=text]', `Investor ${label}`);

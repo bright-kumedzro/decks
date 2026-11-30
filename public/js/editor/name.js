@@ -1,5 +1,5 @@
 /* Your name: the one step after a new account is made ("What should we call you?"), the one-time card for an older account, and the
-   "Your name" dialog in the account menu. The rules are public/js/doc/name.js, the same ones the server applies, so a name that passes
+   inline editor in Profile (accountpage.js). The rules are public/js/doc/name.js, the same ones the server applies, so a name that passes
    here passes there. A name is shown to people you share decks with and goes into emails we send for you; it is never shown on a
    public /d/ page. Everything is built with textContent; no alert/prompt/confirm and no native select. */
 import { el, api, account, refreshAccount, avatar } from './account.js';
@@ -16,7 +16,7 @@ const prefill = () => {
 };
 
 /* the field, its live feedback and the save call, shared by the three places. `source` is what the server records (never the name). */
-function nameForm({ source, id, onSaved, submitLabel, hintText = 'Shown to people you share decks with, and in emails we send for you.' }) {
+export function nameForm({ source, id, onSaved, submitLabel, hintText = 'Shown to people you share decks with, and in emails we send for you.' }) {
   const input = el('input', { type: 'text', id: id + '-input', class: 'name-input', maxLength: NAME_MAX + 10, autocomplete: 'name', autocapitalize: 'words', spellcheck: false, value: prefill(), 'aria-describedby': id + '-hint ' + id + '-err', required: true });
   const hint = el('p', { class: 'muted small', id: id + '-hint', text: hintText });
   const err = el('p', { class: 'err small name-err', id: id + '-err', role: 'status', 'aria-live': 'polite' });
@@ -73,21 +73,4 @@ export function maybeOfferName({ toast } = {}) {
   card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { remember(); close(); } });
   document.body.append(card);
   return true;
-}
-
-/* ---- the account menu: "Your name" ---- */
-let dlg = null;
-export function nameDialog({ toast } = {}) {
-  if (dlg) { try { dlg.close(); } catch {} dlg.remove(); dlg = null; }
-  const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.getElementById('btn-acct');   // the menu closes before this opens: focus goes back to the account button
-  const d = dlg = el('dialog', { class: 'dlg name-dlg', id: 'dlg-name', 'aria-labelledby': 'nmd-h' });
-  const cancel = el('button', { class: 'btn', type: 'button', id: 'nmd-cancel', text: 'Cancel', onclick: () => d.close() });
-  const f = nameForm({ source: 'menu', id: 'nmd', submitLabel: 'Save', onSaved: () => { d.close(); toast?.('Name saved'); } });
-  f.form.append(el('div', { class: 'dlg-actions' }, cancel, f.go));
-  d.append(el('h2', { id: 'nmd-h', text: 'Your name' }), el('p', { class: 'muted', text: `Signed in as ${account.email}.` }), f.form);
-  d.addEventListener('close', () => { d.remove(); if (dlg === d) dlg = null; try { opener?.isConnected && opener.focus?.({ preventScroll: true }); } catch {} });
-  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
-  document.body.append(d); d.showModal();
-  setTimeout(() => { f.input.focus(); f.input.select(); }, 30);
-  return d;
 }

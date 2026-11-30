@@ -412,7 +412,9 @@ export async function batchSuite({ browser, newPage, shot, ok, sleep, ready, dev
     // button and the blur closed the popover before the click completed. Role, Remove access, General access and the add-people role, at 1440 and 390.
     console.log('  share dialog dropdowns with a held mouse button');
     const sent = []; po.on('request', (r) => { if (r.method() !== 'GET' && /\/api\/decks\//.test(r.url()) && !/updates|assets/.test(r.url())) sent.push(r.method() + ' ' + r.url().split(`/api/decks/${id}`)[1]); });
-    const pickMouse = async (btn, text) => { await po.click(btn); await po.waitForSelector('.sel-list [role=option]'); const h = await po.evaluateHandle((t) => [...document.querySelectorAll('.sel-list [role=option]')].find((o) => o.textContent.includes(t)), text); await h.asElement().click({ delay: 120 }); await sleep(700); };
+    /* open a dropdown the way a hand does: scrolled into view and still (the dialog re-lays out as it loads), a second try if the first press landed on a moving target */
+    const openSel = async (btn) => { for (let k = 0; k < 3; k++) { await po.$eval(btn, (e) => e.scrollIntoView({ block: 'center' })); await sleep(450); await po.click(btn); try { await po.waitForSelector('.sel-list [role=option]', { timeout: 2500 }); return; } catch { /* closed again or never opened: press again */ } } await po.waitForSelector('.sel-list [role=option]'); };
+    const pickMouse = async (btn, text) => { await openSel(btn); const h = await po.evaluateHandle((t) => [...document.querySelectorAll('.sel-list [role=option]')].find((o) => o.textContent.includes(t)), text); await h.asElement().click({ delay: 120 }); await sleep(700); };
     for (const [w, h] of [[1440, 900], [390, 844]]) {
       await po.setViewport({ width: w, height: h });
       await po.click('#btn-share'); await waitFn(po, () => document.getElementById('dlg-share')?.open && document.querySelectorAll('#sh-people .person').length >= 4, null, 15000);
@@ -425,10 +427,12 @@ export async function batchSuite({ browser, newPage, shot, ok, sleep, ready, dev
       await pickMouse('#sh-access', 'Anyone with the link');
       ok(sent.some((x) => /^PATCH $/.test(x) || /^PATCH \s*$/.test(x) || x === 'PATCH '), `[${w}] General access by mouse sends its PATCH (${sent.join(', ')})`);
       await pickMouse('#sh-access', 'Restricted');
-      await po.click('#sh-role'); await po.waitForSelector('.sel-list [role=option]');
+      await sleep(600);   // the dialog has finished re-laying out after the General access pick
+      await openSel('#sh-role');
       await (await po.evaluateHandle(() => [...document.querySelectorAll('.sel-list [role=option]')].find((o) => o.textContent.includes('Can edit')))).asElement().click({ delay: 120 }); await sleep(300);
       ok(await po.$eval('#sh-role', (b) => /Can edit/.test(b.textContent)), `[${w}] the add-people role dropdown takes a mouse pick`);
-      await po.click('#sh-role'); await po.waitForSelector('.sel-list [role=option]');
+      await sleep(600);   // the dialog has finished re-laying out after the General access pick
+      await openSel('#sh-role');
       await (await po.evaluateHandle(() => [...document.querySelectorAll('.sel-list [role=option]')].find((o) => o.textContent.includes('Can view')))).asElement().click({ delay: 120 }); await sleep(300);
       const email = w === 1440 ? 'lee.tetteh@example.com' : null;
       if (email) { await pickMouse(row(email), 'Remove access'); ok(sent.some((x) => x.startsWith('DELETE /members/lee.tetteh')) && !(await po.$(`#sh-people li[data-email="${email}"]`)), '[1440] Remove access by mouse sends the DELETE and the row goes'); }

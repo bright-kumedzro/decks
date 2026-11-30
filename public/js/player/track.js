@@ -1,7 +1,9 @@
 /* Viewer analytics client (loaded by the public viewer after the deck has rendered; nothing third party, nothing stored except three
    localStorage keys: a random per-browser id for this deck, the "Don't track me" choice and whether the notice was already shown).
    The owner sees how the deck is viewed: opens, time per slide, how far people got. Timing pauses while the tab is hidden. Do Not
-   Track and Global Privacy Control mean no request at all. Batches go out with fetch keepalive (same-origin JSON, the same CSRF rule
+   Track and Global Privacy Control mean no request at all (the notice still says so: a browser that asked not to be tracked is told it is
+   not). The owner or an editor opening their own deck (signed in: the server answers why:'own', which nobody else ever gets) sees the
+   notice as a preview. Bots and every other reason to not record stay silent. Batches go out with fetch keepalive (same-origin JSON, the same CSRF rule
    as every other write). The notice is one compact line; after the first view (or 6 s) it folds into a small info button that
    reopens it. Privacy and "Don't track me" stay reachable by keyboard and screen reader through that button. */
 const OFF = 'decks:notrack', SEEN = 'decks:note';
@@ -12,7 +14,8 @@ const mk = (tag, props) => Object.assign(document.createElement(tag), props);
 
 export async function startTracking(first = 0) {
   const n = navigator;
-  if (n.doNotTrack === '1' || window.doNotTrack === '1' || n.msDoNotTrack === '1' || n.globalPrivacyControl || n.webdriver) return;
+  if (n.webdriver) return;
+  const dnt = n.doNotTrack === '1' || window.doNotTrack === '1' || n.msDoNotTrack === '1' || n.globalPrivacyControl;
   const [, , id, link = ''] = location.pathname.split('/');
   if (document.prerendering) await new Promise((r) => document.addEventListener('prerenderingchange', r, { once: true }));
   const note = mk('div', { className: 'dk-note', role: 'group' }), text = mk('span', { className: 'dk-nb', id: 'dk-nb' });
@@ -25,9 +28,10 @@ export async function startTracking(first = 0) {
   const say = (msg, label, fn, collapse) => {
     clearTimeout(fold);
     text.replaceChildren(msg + ' · ');
-    const b = mk('button', { type: 'button', textContent: label, id: 'dk-notrack', onclick: fn });
-    if (label === "Don't track me") text.append(mk('a', { href: '/privacy', target: '_blank', rel: 'noopener', textContent: 'Privacy' }), ' · ');
-    text.append(b); show(true);
+    const priv = () => mk('a', { href: '/privacy', target: '_blank', rel: 'noopener', textContent: 'Privacy' });
+    if (!label) text.append(priv());   // nothing to switch: just the way to the privacy page
+    else { if (label === "Don't track me") text.append(priv(), ' · '); text.append(mk('button', { type: 'button', textContent: label, id: 'dk-notrack', onclick: fn })); }
+    show(true);
     if (!collapse) return;
     if (ls(SEEN) === '1') show(false);
     else fold = setTimeout(() => { if (!note.matches(':hover,:focus-within')) { show(false); ls(SEEN, '1'); } }, 6000);
@@ -44,6 +48,7 @@ export async function startTracking(first = 0) {
   async function begin() {
     let k = ls('decks:vk:' + id); if (!k) ls('decks:vk:' + id, k = rid());
     const r = await post({ t: 'start', d: id, l: link, k });
+    if (r.why === 'own') { say("Preview: viewers see a notice here. Your own views aren't counted", 0, 0, true); return 'own'; }
     if (!r.track) return false;
     tok = r.tok; seq = 0; q = []; t0 = document.visibilityState === 'visible' ? performance.now() : null; on = true; arm();
     say('The owner can see how this deck is viewed', "Don't track me", stop, true);
@@ -59,7 +64,8 @@ export async function startTracking(first = 0) {
   document.addEventListener('visibilitychange', () => { if (!on) return; if (document.visibilityState === 'hidden') { close(); flush(); } else if (t0 == null) t0 = performance.now(); });
   addEventListener('pagehide', () => { if (on) { close(); flush(); } });
   const api = { slide(i) { if (i === cur) return; if (on) close(); cur = i; if (on) { if (document.visibilityState === 'visible') t0 = performance.now(); arm(); } } };
-  if (ls(OFF) === '1') say('Tracking is off for you', 'Turn on', turnOn);
+  if (dnt) say('Your browser asked not to be tracked, so nothing is recorded', 0, 0, true);   // no request at all
+  else if (ls(OFF) === '1') say('Tracking is off for you', 'Turn on', turnOn);
   else if (!(await begin())) { note.remove(); return; }
   return api;
 }

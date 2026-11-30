@@ -657,7 +657,7 @@ try {
     const sw = await fetch(`${URL0}/api/auth/code`, { method: 'POST', headers: { ...J, Cookie: sa.cookie }, body: JSON.stringify({ email: 'other@example.com', code: lastMail('other@example.com').text.match(/Your code: (\d{6})/)[1] }) });
     ok(sw.status === 200 && (await get(sa, '/api/auth/me').then((r) => r.json())).email === null, 'signing in as a different account revokes the previous session on that browser');
     const appJs = readFileSync('public/js/editor/app.js', 'utf8');
-    ok(/Sign out of all devices/.test(appJs) && /everywhere: true/.test(appJs), 'the avatar menu offers "Sign out of all devices"');
+    ok(/Sign out of all other devices/.test(readFileSync('public/js/editor/accountpage.js', 'utf8')) && /Sign out of all devices/.test(readFileSync('public/js/editor/accountpage.js', 'utf8')) && /Remove passkeys and sign out/.test(readFileSync('public/js/editor/accountpage.js', 'utf8')) && /label: 'Profile'/.test(appJs) && !/Sign out of all devices/.test(appJs), 'the menu is Profile and Sign out; Profile > Devices has "Sign out of all devices" (with the passkey option) and "all other devices"');
     ok(/indexedDB\.databases/.test(readFileSync('public/js/needaccess.js', 'utf8')), 'the "You need access" sign-out purges IndexedDB');
     ok(/idb\.clearData/.test(readFileSync('public/js/editor/sync.js', 'utf8')) && /forgetDeck/.test(appJs), 'a deck that is gone or revoked is deleted from this browser');
   }

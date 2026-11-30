@@ -108,7 +108,7 @@ try {
     ok(user.email === 'owner@example.com' && user.owner === true, 'the email is lowercased like the email flow and the owner powers apply');
     ok(g.lastTokenBody.grant_type === 'authorization_code' && g.lastTokenBody.redirect_uri === `${URL0}/api/auth/google/callback` && /^[\w-]{43}$/.test(g.lastTokenBody.code_verifier) && g.lastTokenBody.client_secret === 'test-secret', 'the code is exchanged server to server with the PKCE verifier and the secret');
     const rows = await sql`SELECT * FROM users WHERE email = 'owner@example.com'`;
-    ok(Object.keys(rows[0]).sort().join() === 'created_at,email,id,legacy_checked_at,name,name_set_at' && rows[0].name === null, 'the account holds nothing from Google beyond the email (and a name only when Google sent a usable one)');
+    ok(Object.keys(rows[0]).sort().join() === 'created_at,email,id,legacy_checked_at,name,name_set_at,notify_default' && rows[0].name === null, 'the account holds nothing from Google beyond the email (and a name only when Google sent a usable one)');
     ok(!(await sql`SELECT column_name FROM information_schema.columns WHERE table_name IN ('users','sessions') AND column_name ~ '(picture|google|access|refresh|id_token)'`).length, 'no column for Google tokens or pictures');
     await full({ email: 'owner@example.com' }); await full({ email: 'owner@example.com' });
     ok(g.jwksHits === 1, "Google's signing keys are fetched once and cached by kid (" + g.jwksHits + ' fetch for three sign-ins)');
@@ -412,7 +412,7 @@ try {
     ok((await regp(F2, a1.create(await opts(F2)))).status === 200, 'after signing in again, Add works');
     await new Promise((r) => setTimeout(r, 300));
     const mail = dev.mails.find((m) => m.to === 'fourth@example.com' && /passkey was added/i.test(m.subject));
-    ok(!!mail && /Device:/.test(mail.text) && /Time:/.test(mail.text) && /remove it under Passkeys/i.test(mail.text), 'the account holder is emailed: device name, time, what to do if it was not them');
+    ok(!!mail && /Device:/.test(mail.text) && /Time:/.test(mail.text) && /remove it under Profile, Passkeys/i.test(mail.text), 'the account holder is emailed: device name, time, what to do if it was not them');
     await age(120);
     const pl = await loginA(a1); const PK = cookieOf(pl, '__Host-decks_session');
     ok(pl.status === 200 && (await post('/api/auth/passkey/register-options', {}, PK)).status === 200, 'a passkey sign-in counts as fresh');

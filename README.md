@@ -46,6 +46,7 @@ Rewrites in `vercel.json`: `/api/decks/:path*` to `/api/decks?__path=`, `/d/:id`
 | `OWNER_KEY` | 32+ characters. Only used to find decks published before accounts (owner ids were derived from it). Keep it unchanged until every old owner has signed in once. |
 | `SESSION_SECRET_PREVIOUS` | Optional rotation aid for signed sign-in links. |
 | `ALLOWED_OWNERS` | Comma-separated emails allowed to sign in and create decks. **Fails closed**: empty or unset means nobody (invitees can still sign in, see below). |
+| `ADMIN_EMAILS` | Comma-separated emails of the people who run the service (lowercased, trimmed). Today it only hides the Pro list's Join button for them (`isAdmin(user)` in `lib/admin.js`); the admin dashboard will reuse it. There is **no fallback**: unset or empty means nobody is an admin. |
 | `INVITEES_MAY_SIGN_IN` | On unless set to `0`: an address with a deck invite may sign in even if not on `ALLOWED_OWNERS`; it can open what was shared with it, and cannot create decks. |
 | `SIGNUP` | `open` lets any address that can receive email sign in and own decks. Off unless you set exactly that. |
 | `RESEND_API_KEY` | Emails the sign-in code and link, and invites |
@@ -94,6 +95,12 @@ How it fits together:
 - *Fallback:* where the socket cannot open (a blocking proxy, no `DATABASE_URL_UNPOOLED`, a platform without WebSockets) nothing changes: the editor polls (`GET .../updates?since=N`: every 2 s after a change, backing off to every 15 s, not while the tab is hidden). While the stream is up the poll slows to a 45 s safety net.
 - *Local development and tests:* `npm run dev` runs the socket in the dev server with an in-memory pub/sub (PGlite cannot LISTEN across callers); `scripts/test-live.mjs` also drives the real `LISTEN`/`NOTIFY` code with a PGlite-backed client. The Neon WebSocket client itself needs a real direct Neon URL to exercise.
 
+## Profile (`/account`, shown as "Profile")
+
+A page linked from the avatar menu ("Profile"): **Profile** (name, edited inline with the same rules and limits as everywhere; the email is read only, "contact us" to change it), **Signing in** (whether Google was used; passkeys: add, rename, remove, `/account#passkeys`), **Devices** (every active session with a coarse device label like "Chrome on Windows", the country, when it signed in and was last active; sign one or all the other devices out), **Notifications** (the default mode of the emails about views for decks created from now on), **Pro** (join the Pro list; nothing is emailed yet, joining only stores the place on the list), **Your data** ("Download my data": one JSON file, 3 a day; "Delete my account": type the email, needs a sign-in from the last 10 minutes; removes the account's decks, their files in Blob, analytics, passkeys and sessions). Routes in `lib/accountroutes.js` (served by `api/auth/[action].js`), the export in `lib/export.js`, the deletion in `lib/accountdelete.js`. Tests: `node scripts/test-settings.mjs` (in `npm test`); e2e `E2E_PORT=3177 node scripts/e2e.mjs settings` (screenshots `out/shots/U-*.png`).
+
+The viewer page's notice is never silent for a person who should hear something: a browser sending Do Not Track / Global Privacy Control sees "Your browser asked not to be tracked, so nothing is recorded" (nothing is sent), and the owner or an editor opening their own deck sees a preview ("Preview: viewers see a notice here. Your own views aren't counted"). Bots and every other reason not to record stay silent.
+
 ## Viewer analytics, named links, email gate (beta, free)
 
 - **Analytics** per deck at `/e/<id>/analytics` (top bar button, and the deck card menu on the home grid): opens, unique viewers, median time, completion, a
@@ -103,8 +110,7 @@ How it fits together:
   with Privacy and "Don't track me" (all decks, reversible, also deletes what that browser left). Do Not Track and Global Privacy Control: nothing is sent.
   The owner's and editors' views, bots and link-preview fetchers, prefetch are not counted; a visit exists only once the deck rendered.
 - **Links** (Share dialog): the general link plus named links per recipient (`/d/<id>/<token>`): on/off, expiry (1, 7, 30 days or a typed date), optional email gate.
-  A named link opens the deck even when General access is Restricted. Expired or off links show a friendly page. "Email me when someone views" (on by default;
-  once per viewer per deck per day; unsubscribe link in the email).
+  A named link opens the deck even when General access is Restricted. Expired or off links show a friendly page. "Emails about views", a mode per deck in Share and a default for new decks in Profile: **Named links + daily summary** (default: an instant email only for the first open of each named link and when a viewer enters an email at the gate), **Every new viewer** (once per viewer per deck per day, plus the summary), **Daily summary only**, **Off**. The **daily summary** (`lib/digest.js`, `api/digest.js`, scheduled at 07:00 and 07:30 UTC in `vercel.json`, guarded by `CRON_SECRET`) is one email per owner per day for every deck in the first three modes that had views the day before: opens, viewers, median time, how many reached the end, the slide with most time, the named links opened, a "View analytics" link, and a one-click "stop emails for this deck" per deck. It is idempotent (`digests_sent`), capped at 200 owners per run (the 07:30 run resumes), and has no tracking pixel. Unsubscribe links set the deck to Off.
 - **Retention:** viewer analytics 12 months, platform usage events (`product_events`, server side counts only) 24 months; both by the daily cleanup. Deleting a deck deletes its analytics.
 - **Security log:** `audit_log` (lib/audit.js), append only (database trigger), 24 months, no IP / user agent / email; admin.* and billing.* action names are reserved for later.
 - **Launch step:** add a WAF rate-limit rule on `POST /api/v` (viewer analytics ingest) next to `/api/*` and `/d/*`; the database counters are only the backstop.

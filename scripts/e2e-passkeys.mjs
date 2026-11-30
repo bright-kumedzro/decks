@@ -53,17 +53,17 @@ export async function passkeySuite({ browser, newPage, shot, ok, sleep, ready, d
   ok(await waitFor(() => page0.$('#pk-offer-add')), 'after signing in, a non-blocking offer "Sign in faster next time with a passkey" appears');
   ok(/faster next time/.test(await page0.$eval('#pk-offer-h', (e) => e.textContent)), '(offer wording)');
   await both(page0, 'G-offer-1440');
-  await page0.click('#pk-offer-add');
+  await page0.click('#pk-offer-add'); await page0.waitForSelector('#pk-add', { visible: true }); await page0.click('#pk-add');
   ok(await waitFor(async () => (await dev.sql`SELECT 1 FROM passkeys`).length === 1), 'Add: the virtual authenticator registered a passkey (one row stored)');
   ok((await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length === 1, '(the authenticator holds one resident credential)');
   const row = (await dev.sql`SELECT * FROM passkeys`)[0];
   ok(row.public_key && row.name && !('private_key' in row), 'the row holds the public key, counter and a default name, nothing secret');
 
   /* the account menu: list, rename */
-  const openList = async () => { await page0.evaluate(() => document.getElementById('pk-offer-no')?.click()); await sleep(300); await menuItem(page0, /Passkeys/); await page0.waitForSelector('#dlg-passkeys[open] .pk-list li'); };
+  const openList = async () => { await page0.evaluate(() => document.getElementById('pk-offer-no')?.click()); await sleep(300); await menuItem(page0, /^Profile$/); await page0.waitForSelector('#pk-list li'); };
   await sleep(300);
   await openList();
-  ok(await page0.$$eval('#pk-list li', (l) => l.length) === 1, 'Account menu, Passkeys: the list shows it');
+  ok(await page0.$$eval('#pk-list li', (l) => l.length) === 1, 'Account menu, Passkeys (Profile page): the list shows it');
   await both(page0, 'G-passkeys-1440');
   await page0.evaluate(() => [...document.querySelectorAll('#pk-list button')].find((b) => /Rename/i.test(b.textContent + (b.getAttribute('aria-label') || ''))).click());
   await page0.waitForSelector('#pk-list input');
@@ -115,7 +115,7 @@ export async function passkeySuite({ browser, newPage, shot, ok, sleep, ready, d
   await ready(page0);
   ok(await waitFor(() => page0.$('#pk-offer-add')), 'the offer appears on the phone too');
   await both(page0, 'G-offer-390');
-  await page0.click('#pk-offer-add');
+  await page0.click('#pk-offer-add'); await page0.waitForSelector('#pk-add', { visible: true }); await page0.click('#pk-add');
   await waitFor(async () => (await dev.sql`SELECT 1 FROM passkeys`).length === 1);
   await sleep(300);
   await openList();

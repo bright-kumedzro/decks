@@ -1,4 +1,4 @@
-/* Passkey UI for a signed-in person: the one-time offer after signing in, and the "Passkeys" dialog (add, rename, remove).
+/* Passkey UI for a signed-in person: the one-time offer after signing in, and the Passkeys section of Profile (/account#passkeys: add, rename, remove).
    Everything is built with textContent; confirmation is the app's confirmDialog (no window.confirm).
    The offer is shown once per sign-in at most, only where passkeys work, only to an account with none, and never again on this
    browser after "Not now" (a cookie, see passkeys.js). Nothing waits on it. */
@@ -14,7 +14,7 @@ const say = (e) => (e?.cancelled ? '' : e?.max ? 'You already have the most pass
 const when = (iso) => { try { return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; } };
 
 let offerEl = null;
-export async function maybeOfferPasskey({ toast } = {}) {
+export async function maybeOfferPasskey({ toast, go } = {}) {
   let flagged = false; try { flagged = sessionStorage.getItem(FLAG) === '1'; sessionStorage.removeItem(FLAG); } catch {}
   if (!flagged || !passkeysSupported() || offerSeen() || offerEl) return;
   let have; try { have = await listPasskeys(); } catch { return; }
@@ -31,52 +31,40 @@ export async function maybeOfferPasskey({ toast } = {}) {
   const close = () => { card.remove(); offerEl = null; };
   no.onclick = () => { rememberOffer(); close(); };
   card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { rememberOffer(); close(); } });
-  add.onclick = async () => {
-    add.disabled = no.disabled = true; status.textContent = '';
-    try {
-      await registerPasskey(); rememberOffer();
-      card.querySelector('h3').textContent = 'Passkey added'; text.textContent = 'Next time, choose “Sign in with a passkey”.'; add.hidden = true; no.textContent = 'Done'; no.disabled = false; no.focus();
-      toast?.('Passkey added');
-    } catch (e) { add.disabled = no.disabled = false; status.textContent = say(e); }
-  };
+  add.onclick = () => { rememberOffer(); close(); go('/account#passkeys'); };   // adding happens in the Passkeys section of Profile, with that section focused
   document.body.append(card);
 }
 
-let dlg = null;
 /* Adding a passkey needs a fresh sign-in (the server says 'fresh'): ask the person to confirm it is them the normal way, then bring them
-   back to the dialog with Add ready. Google leaves the page, so the intent is kept in sessionStorage and picked up by resumeAddPasskey(). */
-const RESUME = 'decks:pk-add';
-async function confirmItsYou({ toast }) {
+   back to the Passkeys section with Add ready. Google leaves the page, so the intent is kept in sessionStorage and picked up by
+   resumeAddPasskey(), which opens /account#passkeys. */
+const RESUME = 'decks:pk-add', READY = 'decks:pk-ready';
+async function confirmItsYou({ toast, section }) {
   try { sessionStorage.setItem(RESUME, '1'); } catch {}
   const who = await signInDialog({ reason: 'To add a passkey, confirm it’s you first. Sign in again the way you usually do.' });
   try { sessionStorage.removeItem(RESUME); } catch {}   // still here: no page change happened (Google leaves the page and keeps it)
-  if (who) { try { sessionStorage.removeItem(FLAG); } catch {} passkeysDialog({ toast, ready: true }); }
+  if (who) { try { sessionStorage.removeItem(FLAG); } catch {} section.ready(); }
 }
-export async function resumeAddPasskey({ toast } = {}) {
+export async function resumeAddPasskey({ go } = {}) {
   let on = false; try { on = sessionStorage.getItem(RESUME) === '1'; sessionStorage.removeItem(RESUME); } catch {}
   if (!on || !account.email || !passkeysSupported()) return false;
-  try { sessionStorage.removeItem(FLAG); } catch {}
-  passkeysDialog({ toast, ready: true }); return true;
+  try { sessionStorage.removeItem(FLAG); sessionStorage.setItem(READY, '1'); } catch {}
+  await go('/account#passkeys'); return true;
 }
+const takeReady = () => { try { const r = sessionStorage.getItem(READY) === '1'; sessionStorage.removeItem(READY); return r; } catch { return false; } };
 
-export function passkeysDialog({ toast, ready = false } = {}) {
-  if (dlg) { try { dlg.close(); } catch {} dlg.remove(); dlg = null; }
-  const opener = document.activeElement;
-  const d = dlg = el('dialog', { class: 'dlg', id: 'dlg-passkeys', 'aria-labelledby': 'pk-h' });
+/* The Passkeys section of Profile (add, rename, remove). Returns { el, ready(), load() }. */
+export function passkeysSection({ toast } = {}) {
   const list = el('ul', { class: 'pk-list', id: 'pk-list', 'aria-label': 'Your passkeys' });
   const status = el('p', { class: 'muted small', role: 'status', id: 'pk-status' });
-  const add = el('button', { class: 'btn primary', type: 'button', id: 'pk-add', text: 'Add a passkey' });
-  const closeB = el('button', { class: 'btn', type: 'button', id: 'pk-close', text: 'Close', onclick: () => d.close() });
-  d.append(el('h2', { id: 'pk-h', text: 'Passkeys' }),
-    el('p', { class: 'muted', text: 'A passkey lets you sign in with your fingerprint, face or device lock. It stays on your device or in your password manager; we only keep its public half.' }),
-    list, status, el('div', { class: 'dlg-actions' }, closeB, add));
-  d.addEventListener('close', () => { d.remove(); if (dlg === d) dlg = null; try { opener?.isConnected && opener.focus?.({ preventScroll: true }); } catch {} });
-  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  const add = el('button', { class: 'btn', type: 'button', id: 'pk-add', text: 'Add a passkey' });
+  const root = el('div', { class: 'pk-section', id: 'pk-section' }, list, status, el('div', { class: 'acct-actions' }, add));
   let items = [];
   const paint = () => {
     list.replaceChildren(...items.map(row));
     if (!items.length) list.replaceChildren(el('li', { class: 'muted small pk-empty', text: 'No passkeys yet.' }));
     add.hidden = !passkeysSupported();
+    if (!passkeysSupported() && !items.length) { list.replaceChildren(el('li', { class: 'muted small pk-empty', text: 'This browser cannot create passkeys.' })); }
   };
   const row = (p) => {
     const li = el('li', { class: 'pk-item' + (p.blocked ? ' blocked' : ''), 'data-id': p.id });
@@ -84,9 +72,9 @@ export function passkeysDialog({ toast, ready = false } = {}) {
     const name = el('div', {}, el('div', { class: 'pk-name', text: p.name }), el('div', { class: 'pk-meta', text: meta }));
     const ren = el('button', { class: 'btn ghost sm', type: 'button', text: 'Rename', 'aria-label': `Rename ${p.name}`, onclick: () => edit(li, p) });
     const del = el('button', { class: 'btn ghost sm danger', type: 'button', text: 'Remove', 'aria-label': `Remove ${p.name}`, onclick: async () => {
-      const yes = await confirmDialog({ title: 'Remove this passkey?', message: `“${p.name}” will no longer sign in to Decks. You can add it again later.`, confirm: 'Remove' });
+      const yes = await confirmDialog({ title: 'Remove this passkey?', message: `“${p.name}” will no longer sign in to Decks, and your other devices are signed out. You can add it again later.`, confirm: 'Remove' });
       if (!yes) return;
-      try { items = await removePasskey(p.id); paint(); status.textContent = 'Passkey removed.'; toast?.('Passkey removed'); } catch { status.className = 'err small'; status.textContent = 'Could not remove it. Try again.'; }
+      try { items = await removePasskey(p.id); paint(); status.className = 'muted small'; status.textContent = 'Passkey removed.'; toast?.('Passkey removed'); document.dispatchEvent(new CustomEvent('decks:sessions-changed')); } catch { status.className = 'err small'; status.textContent = 'Could not remove it. Try again.'; }
     } });
     li.append(el('span', { class: 'pk-ic', 'aria-hidden': 'true' }), name, el('div', { class: 'pk-acts' }, ren, del));
     return li;
@@ -99,17 +87,21 @@ export function passkeysDialog({ toast, ready = false } = {}) {
     li.replaceChildren(el('span', { class: 'pk-ic', 'aria-hidden': 'true' }), f, el('div', { class: 'pk-acts' }, el('button', { class: 'btn sm primary', type: 'submit', text: 'Save', onclick: (e) => { e.preventDefault(); save(); } }), el('button', { class: 'btn sm ghost', type: 'button', text: 'Cancel', onclick: paint })));
     input.focus(); input.select();
   };
+  const self = {
+    el: root,
+    ready() { status.className = 'muted small'; status.textContent = 'You’re signed in again. Press Add a passkey to continue.'; add.focus(); },
+    load() { return listPasskeys().then((l) => { items = l; paint(); }, () => { status.className = 'err small'; status.textContent = 'Could not load your passkeys.'; }); },
+  };
   add.onclick = async () => {
     add.disabled = true; status.className = 'muted small'; status.textContent = 'Waiting for your device…';
     try { items = await registerPasskey(); rememberOffer(); paint(); status.textContent = 'Passkey added.'; toast?.('Passkey added'); }
     catch (e) {
-      if (e?.code === 'fresh') { d.close(); confirmItsYou({ toast }); return; }
+      if (e?.code === 'fresh') { status.textContent = ''; add.disabled = false; confirmItsYou({ toast, section: self }); return; }
       status.className = 'err small'; status.textContent = say(e);
     }
     add.disabled = false;
   };
-  document.body.append(d); d.showModal(); paint();
-  if (ready) { status.className = 'muted small'; status.textContent = 'You’re signed in again. Press Add a passkey to continue.'; add.focus(); }
-  listPasskeys().then((l) => { items = l; paint(); if (ready) add.focus(); }, () => { status.className = 'err small'; status.textContent = 'Could not load your passkeys.'; });
-  return d;
+  paint();
+  if (takeReady()) self.load().then(() => self.ready()); else self.load();
+  return self;
 }

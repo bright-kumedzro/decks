@@ -12,7 +12,7 @@ import { openMenu } from './menu.js';
 
 const MAX_AVATARS = 4, IDLE_MS = 3000, FIELD_NAME = { title: 'the title', notes: 'notes', lines: 'the lines', dtitle: 'the deck title' };
 const fieldName = (f) => FIELD_NAME[f] || (/^step\d+$/.test(f) ? `step ${+f.slice(4) + 1}` : 'a field');
-const POINTER = '<svg viewBox="0 0 20 22" aria-hidden="true"><path d="M2 1.5v16l4.4-4.1 3 6.6 3-1.4-3-6.4h6.1z" fill="currentColor" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+export const POINTER = '<svg viewBox="0 0 20 22" aria-hidden="true"><path d="M2 1.5v16l4.4-4.1 3 6.6 3-1.4-3-6.4h6.1z" fill="currentColor" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>';
 
 export function createPeople({ bar, stage, cursors, strip, panel, titleWrap, slides, jump, reduced, meKey = () => null }) {
   let peers = [];

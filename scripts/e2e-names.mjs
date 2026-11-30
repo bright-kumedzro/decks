@@ -73,18 +73,20 @@ export async function namesSuite({ browser, newPage, shot, ok, sleep, ready, dev
   const ev = await sql`SELECT props FROM product_events WHERE name = 'name_set' ORDER BY id DESC LIMIT 1`;
   ok(ev[0]?.props.source === 'signup', 'recorded as "signup"');
 
-  /* ---- the account menu: "Your name…" ---- */
+  /* ---- the account menu: short: Profile and Sign out ---- */
   await A.click('#btn-acct'); await A.waitForSelector('.menu [role=menuitem]');
   const items = await A.$$eval('.menu [role=menuitem]', (n) => n.map((x) => x.textContent));
-  ok(items[0] === 'Ama Mensah' && items[1] === 'ama.mensah@example.com' && items.includes('Your name…'), `the account menu shows the name, then the email, and "Your name…" (${items.slice(0, 3).join(' | ')})`);
+  ok(items[0] === 'Ama Mensah' && items[1] === 'ama.mensah@example.com' && items.join('|') === 'Ama Mensah|ama.mensah@example.com|Profile|Sign out', `the account menu is short: the name, then the email, Profile, Sign out (${items.join(' | ')})`);
   ok(await A.$eval('#btn-acct .av', (a) => a.textContent === 'AM'), 'the avatar carries the two initials');
   await shot(A, 'N-account-menu-1440-light');
-  await A.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent === 'Your name…').click());
-  await A.waitForSelector('#dlg-name[open]');
-  ok(await A.$eval('#nmd-input', (i) => i.value === 'Ama Mensah' && document.activeElement === i) && await A.$eval('#dlg-name h2', (h) => h.textContent === 'Your name'), 'the menu dialog opens on the current name, focused');
+  await A.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent === 'Profile').click());
+  await A.waitForSelector('#acct-name-edit');
+  await A.click('#acct-name-edit'); await A.waitForSelector('#acn-input');
+  ok(await A.$eval('#acn-input', (i) => i.value === 'Ama Mensah' && document.activeElement === i) && await A.$eval('#acct-r-name .acct-k b', (h) => h.textContent === 'Name'), 'Profile: Edit opens the name inline, on the current name, focused');
   await looks(A, 'name-dialog');
-  await A.click('#nmd-cancel'); await sleep(300);
-  ok(await A.$('#dlg-name') === null && await A.evaluate(() => document.activeElement?.id === 'btn-acct'), 'Cancel closes it and returns focus to the account button');
+  await A.click('#acn-cancel'); await sleep(300);
+  ok(await A.$('#acn-input') === null && await A.evaluate(() => document.activeElement?.id === 'acct-name-edit'), 'Cancel closes it and returns focus to Edit');
+  await A.goBack(); await ready(A);
 
   /* ---- 2. a new account through Google: the name comes from the claims, no step ---- */
   const g = await mockGoogle({ clientId: 'e2e-client.apps.googleusercontent.com' });
@@ -154,20 +156,12 @@ export async function namesSuite({ browser, newPage, shot, ok, sleep, ready, dev
   await looks(B, 'presence-tooltip', { themes: ['light', 'dark'] });
   // a rename in A arrives in B's presence
   const t0 = Date.now();
-  await A.click('#btn-acct'); await A.waitForSelector('.menu [role=menuitem]');
-  await A.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent === 'Your name…').click());
-  await A.waitForSelector('#dlg-name[open]'); await A.click('#nmd-input', { clickCount: 3 }); await A.keyboard.type('Ama Serwaa Mensah'); await A.keyboard.press('Enter');
-  ok(await waitFor(() => A.evaluate(() => !document.getElementById('dlg-name'))), 'Save in the menu dialog closes it');
+  await A.evaluate(async (H) => { const r = await fetch('/api/auth/name', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Ama Serwaa Mensah', source: 'account' }) }); if (!r.ok) throw new Error('rename failed'); await (await import('/js/editor/account.js')).refreshAccount(); }, J);   // what the inline editor in Account settings sends (the editor page stays open to be seen)
   ok(await waitFor(() => B.$eval('#people .pav .pav-tip b', (b) => b.textContent === 'Ama Serwaa Mensah').catch(() => false), 20000), `the new name reaches the other browser's presence (${Date.now() - t0} ms; the rename tells the live streams, 60 s at most otherwise)`);
-  ok((await sql`SELECT props FROM product_events WHERE name = 'name_set' ORDER BY id DESC LIMIT 1`)[0].props.source === 'menu', 'recorded as "menu"');
+  ok((await sql`SELECT props FROM product_events WHERE name = 'name_set' ORDER BY id DESC LIMIT 1`)[0].props.source === 'account', 'recorded as "account"');
   // rate-limit message in the dialog: use the limit up, then see it explained
   // B sets a name in its own menu, so A's Share shows it
-  await B.click('#btn-acct'); await B.waitForSelector('.menu [role=menuitem]');
-  await B.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent === 'Your name…').click());
-  await B.waitForSelector('#dlg-name[open]');
-  ok(await B.$eval('#nmd-input', (i) => i.value === 'Second'), 'the menu dialog offers the guess when no name is confirmed');
-  await B.click('#nmd-input', { clickCount: 3 }); await B.keyboard.type('Kofi Boateng'); await B.click('#nmd-save');
-  ok(await waitFor(() => B.evaluate(() => !document.getElementById('dlg-name'))), 'the editor renames themselves too');
+  await B.evaluate(async (H) => { const r = await fetch('/api/auth/name', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Kofi Boateng', source: 'account' }) }); if (!r.ok) throw new Error('rename failed'); await (await import('/js/editor/account.js')).refreshAccount(); }, J);
 
   // Share: names on top, email underneath (owner row too); the invited person who has not opened the deck shows the email only
   await B.click('#btn-share'); await B.waitForSelector('#sh-people .person');
