@@ -114,7 +114,7 @@ export async function renderAnalytics({ root, id, title, role, go, toast, onShar
       if (!(await confirmDialog({ title: `Delete data for ${v.label}?`, message: 'All visits from this browser on this deck are removed.', confirm: 'Delete' }))) return;
       try { await api('DELETE', `/api/decks/${id}/analytics/viewer/${v.viewer}`); d.close(); toast?.('Viewer data deleted'); load(); } catch { toast?.('Could not delete.'); }
     } }) : null, el('button', { class: 'btn primary', type: 'button', id: 'anv-close', text: 'Close', onclick: () => d.close() }));
-    d.append(el('h2', { id: 'anv-h', text: v.label }), v.email ? el('p', { class: 'muted small an-em', text: v.email }) : null, el('p', { class: 'muted small', text: meta }), steps, acts);
+    d.append(...[el('h2', { id: 'anv-h', text: v.label }), v.email ? el('p', { class: 'muted small an-em', text: v.email }) : null, el('p', { class: 'muted small', text: meta }), steps, acts].filter(Boolean));   // a bare null would be written into the dialog as the word "null"
     d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
   }
   await load();

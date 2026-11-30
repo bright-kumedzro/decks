@@ -498,8 +498,8 @@ try {
     const bad = await last('link.created');
     ok(JSON.stringify(bad.details) === '{"has_expiry":true}', 'details pass an allow-list: a value of the wrong type and unknown keys (an email, a title) are dropped');
     await audit(null, { action: 'admin.deck_opened', details: {} }); await audit(null, { action: 'nope.nope' }); await audit(null, { action: 'link.created', kind: 'root' }); await audit(null, { action: '__proto__' });
-    ok((await sql`SELECT count(*)::int AS n FROM audit_log`)[0].n === before + 1, 'unknown actions, reserved admin.* names and unknown actor kinds write nothing');
-    ok(Object.keys(ACTIONS).every((a) => /^[a-z]+\.[a-z_]+$/.test(a)) && !Object.keys(ACTIONS).some((a) => /^(admin|billing)\./.test(a)), 'action names are namespaced; admin.* and billing.* are reserved, not yet written');
+    ok((await sql`SELECT count(*)::int AS n FROM audit_log`)[0].n === before + 1, 'unknown actions, an admin.* action written as an ordinary user, and unknown actor kinds write nothing');
+    ok(Object.keys(ACTIONS).every((a) => /^[a-z]+(\.[a-z_]+)+$/.test(a)) && !Object.keys(ACTIONS).some((a) => /^billing\./.test(a)), 'action names are namespaced; admin.* is written by the admin dashboard only (kind admin), billing.* is reserved, not yet written');
     ok(await audit(null, { action: 'link.created', user: { id: 'not-a-uuid' } }).then(() => true), 'audit() never throws, even when the insert fails');
     const all = JSON.stringify(await sql`SELECT * FROM audit_log`);
     ok(!/@/.test(all) && !/Mozilla|Secret name|different title/.test(all) && !/\d+\.\d+\.\d+\.\d+/.test(all), 'no address, user agent, name, title or IP anywhere in the log');

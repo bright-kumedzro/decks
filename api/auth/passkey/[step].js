@@ -9,13 +9,14 @@
 import { json, readBody, sameOrigin, clientIp } from '../../../lib/http.js';
 import { limit } from '../../../lib/limits.js';
 import { waitUntil } from '@vercel/functions';
-import { currentUser, canSignIn, isFresh, revokeOthers } from '../../../lib/auth.js';
+import { currentUser, canSignIn, isSuspended, isFresh, revokeOthers } from '../../../lib/auth.js';
 import { sendMail } from '../../../lib/mail.js';
 import { passkeyAddedEmail } from '../../../lib/emails.js';
 import { APP_URL } from '../../../lib/http.js';
 import { beginSession } from '../../../lib/signin.js';
 import { track } from '../../../lib/events.js';
 import { audit, short } from '../../../lib/audit.js';
+import { logError } from '../../../lib/errlog.js';
 import { verifyRegistration, verifyAssertion, clientDataChallenge } from '../../../lib/webauthn.js';
 import { missingConfig } from '../[action].js';
 import { registrationOptions, authenticationOptions, spendChallenge, addPasskey, listPasskeys, getPasskey, usedPasskey, flagPasskey, renamePasskey, removePasskey, countPasskeys, userHandle, cleanName, readPk, newPkNonce, pkCookie, MAX_PASSKEYS } from '../../../lib/passkeys.js';
@@ -34,6 +35,7 @@ export default async function handler(req, res) {
     if (step === 'remove') return await remove(req, res);
     return json(res, 404, { error: 'not found' });
   } catch (e) {
+    logError('passkey', 502, e);
     console.error('passkey error', e?.code || e?.reason || e?.name || 'unknown');   // never a credential, challenge or address
     return json(res, ['NO_SECRET', 'NO_DB', 'NO_BLOB'].includes(e?.code) ? 503 : 502, { error: 'unavailable' });
   }
@@ -80,7 +82,7 @@ async function register(req, res) {
   track('passkey_added', u.id);
   audit(req, { action: 'passkey.added', targetKind: 'passkey', targetId: short(rec.id), user: u });
   // tell the account holder (never blocks or fails the registration)
-  waitUntil((async () => { try { await sendMail({ to: u.email, ...passkeyAddedEmail({ name: cleanName(b.name), when: Date.now(), link: APP_URL() + '/account#passkeys', person: u.name }) }); } catch (e) { console.error('mail error', e?.message); } })());
+  waitUntil((async () => { try { await sendMail({ to: u.email, kind: 'passkey', ...passkeyAddedEmail({ name: cleanName(b.name), when: Date.now(), link: APP_URL() + '/account#passkeys', person: u.name }) }); } catch (e) { console.error('mail error', e?.message); } })());
   return json(res, 200, { ok: true, passkeys: await listPasskeys(u.id) });
 }
 
@@ -128,6 +130,7 @@ async function login(req, res) {
     if (v.regression) { await flagPasskey(pk.id); console.error('passkey counter regression: credential blocked'); return no(); }
     // the same gate as the emailed code: allow-listed or invited. A passkey of an account that no longer passes stays stored, and works again if it is invited again.
     if (!(await canSignIn(pk.email))) return no();
+    if (await isSuspended(pk.email)) return json(res, 403, { error: 'suspended' });   // the passkey is genuine: now it can be said
     await usedPasskey(pk.id, v.signCount);
   } catch (e) { console.error('passkey sign-in refused:', e?.reason || 'error'); return no(); }
   const s = await beginSession(req, pk.email, 'passkey');

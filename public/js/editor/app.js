@@ -1397,6 +1397,7 @@ function paintAccount() {
       ...(account.nameSet ? [{ label: account.name, disabled: true }] : []),
       { label: account.email, disabled: true },
       { label: 'Profile', onSelect: () => go('/account') },
+      ...(account.admin ? [{ label: 'Admin', onSelect: () => location.assign('/admin') }] : []),
       'sep',
       { label: 'Sign out', onSelect: () => signOut() },
     ], { label: 'Account', align: 'end' }),

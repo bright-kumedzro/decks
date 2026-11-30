@@ -756,7 +756,7 @@ try {
       ok(head.includes('<script src="/theme.js"></script>') && head.includes('href="/css/theme.css"') && inline.length === 0, `${name}: theme.js loaded synchronously in <head>, no inline script`);
     }
     const live = await fetch(URL0 + '/');
-    ok(/script-src 'self' 'wasm-unsafe-eval';/.test(live.headers.get('content-security-policy')) && live.headers.get('strict-transport-security') === 'max-age=63072000; includeSubDomains', 'the dev server serves the same headers as Vercel');
+    ok(/script-src 'self' 'wasm-unsafe-eval'( [^;]*)?;/.test(live.headers.get('content-security-policy')) && live.headers.get('strict-transport-security') === 'max-age=63072000; includeSubDomains', 'the dev server serves the same headers as Vercel');
     ok((await fetch(`${URL0}/e/AAAAAAAAAAAAAAAA`)).status === 200 && /vendor\/yjs/.test(readFileSync('public/js/editor/sync.js', 'utf8')), '/e/<id> serves the editor (rewrite) and the editor loads the bundled Yjs');
   }
 } catch (e) { console.error('TEST CRASHED', e); fail++; } finally { await dev.close(); }

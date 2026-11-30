@@ -4,6 +4,7 @@ import { limit } from '../../../lib/limits.js';
 import { googleConfigured, googleCallback } from '../../../lib/google.js';
 import { authPage } from '../../../lib/pages.js';
 import { missingConfig } from '../[action].js';
+import { logError } from '../../../lib/errlog.js';
 
 const unavailable = (res, status) => authPage(res, status, { title: 'Sign-in is unavailable', message: 'Please try again in a little while.', art: 'offline', actions: [{ href: '/', label: 'Back to Decks', primary: true }] });
 
@@ -16,6 +17,7 @@ export default async function handler(req, res) {
     return await googleCallback(req, res);
   } catch (e) {
     console.error('google callback error', e?.code || e?.name || 'unknown');
+    logError('google', 502, e);
     if (!res.headersSent) return unavailable(res, 502);
   }
 }

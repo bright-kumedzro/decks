@@ -20,6 +20,7 @@ import { beginSession } from '../../lib/signin.js';
 import { audit } from '../../lib/audit.js';
 import * as A from '../../lib/accountroutes.js';
 import { isAdmin } from '../../lib/admin.js';
+import { logError } from '../../lib/errlog.js';
 import { googleConfigured, googleStart } from '../../lib/google.js';
 import { saveName, nameStep, guessName, NAME_CHANGES_PER_DAY } from '../../lib/names.js';
 import { cleanName } from '../../public/js/doc/name.js';
@@ -59,6 +60,7 @@ export default async function handler(req, res) {
     return json(res, 404, { error: 'not found' });
   } catch (e) {
     console.error('auth error', e?.code || e?.message || 'unknown');   // no emails, codes or tokens in logs
+    logError('auth', 502, e);
     return json(res, ['NO_SECRET', 'NO_DB', 'NO_BLOB'].includes(e?.code) ? 503 : 502, { error: 'unavailable' });
   }
 }
@@ -92,7 +94,7 @@ async function request(req, res) {
   const link = `${APP_URL()}/signin?token=${token}`;   // a page, not the API: opening it consumes nothing
   const work = (async () => {
     if (!ok) return;
-    try { await sendMail({ to: email, ...signInEmail({ link, code, minutes: TOKEN_MINUTES }) }); } catch (e) { console.error('mail error', e?.message); }
+    try { await sendMail({ to: email, kind: 'sign_in', ...signInEmail({ link, code, minutes: TOKEN_MINUTES }) }); } catch (e) { console.error('mail error', e?.message); }
   })();
   waitUntil(work);
   json(res, 200, { ok: true });
@@ -100,7 +102,9 @@ async function request(req, res) {
 }
 
 async function finish(req, res, email) {
-  const s = await beginSession(req, email);
+  let s;
+  try { s = await beginSession(req, email); }
+  catch (e) { if (e?.code === 'SUSPENDED') return json(res, 403, { error: 'suspended' }); throw e; }   // proved by the code or the link: only now is it said
   res.setHeader('Set-Cookie', s.cookie);
   return json(res, 200, { ok: true, email });
 }

@@ -86,7 +86,7 @@ export function createSelect({ options = [], value, label = '', onChange, id, di
     openOne = { close };
   }
   const outside = (e) => { if (!layer?.contains(e.target) && !btn.contains(e.target)) close(false); };
-  const onResize = (e) => { if (e?.target && list?.contains(e.target)) return; close(false); };
+  const onResize = (e) => { if (e?.target instanceof Node && list?.contains(e.target)) return; close(false); };   // a window resize has the window as its target, which is not a Node
   function close(refocus = true) {
     if (!layer) return;
     layer.remove(); layer = null; list = null; active = -1; btn.setAttribute('aria-expanded', 'false'); btn.removeAttribute('aria-activedescendant');

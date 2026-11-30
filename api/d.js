@@ -15,6 +15,7 @@ import { getDeck, deckJson, markSeen } from '../lib/decks.js';
 import { viewGrant, grantCookie } from '../lib/links.js';
 import { viewerDeck } from '../lib/deckfmt.js';
 import { cacheTag } from '../lib/cdn.js';
+import { logError } from '../lib/errlog.js';
 
 const ID = /^[A-Za-z0-9_-]{16}$/, LINK = /^[A-Za-z0-9_-]{28}$/;
 const mask = (e) => { const [l, d] = String(e).split('@'); return `${[...l][0] || ''}•••@${d}`; };
@@ -58,6 +59,10 @@ export default async function handler(req, res) {
     if (!(await limit('v:' + clientIp(req), 120, 60_000))) { res.setHeader('Retry-After', '60'); return page(res, 429, 'Slow down', 'Too many requests. Please try again in a minute.'); }
     user = await currentUser(req);
     const row = await getDeck(id, user);
+    if (row?.taken_down_at) {   // taken down by the operator: viewers, invited people and link holders all see the same neutral page; only the owner is told why
+      if (user && row.owner_id === user.id) return page(res, 404, 'This deck was taken down', 'Decks took this deck down, so nobody else can open it. It is still yours: you can delete it. To ask why, or to ask for it to be restored, write to us.', '<p><a class="btn primary" href="mailto:contact@brightkumedzro.com">contact@brightkumedzro.com</a></p>');
+      return page(res, 404, "This deck isn't available", 'It may have been removed. If you think this is a mistake, ask the person who sent you the link.');
+    }
     if (row) {
       askMain = !!row.ask_email_main;   // a gate on the general link makes the page per visitor for everyone, members included (an edge copy is shared)
       grant = await viewGrant(row, user, lt, req);
@@ -76,7 +81,7 @@ export default async function handler(req, res) {
       if (lt) return needAccess(res, id, user);
       legacy = true; general = 'link_view'; role = 'view';
     }
-  } catch (e) { console.error('viewer error', e?.code || e?.message); return page(res, 503, 'Temporarily unavailable', 'Please try again in a moment.'); }
+  } catch (e) { console.error('viewer error', e?.code || e?.message); logError('viewer', 503, e); return page(res, 503, 'Temporarily unavailable', 'Please try again in a moment.'); }
 
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   // identical for everyone when the link is open, so the edge may keep it for a few seconds; anything else is per person

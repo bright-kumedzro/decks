@@ -101,6 +101,10 @@ A page linked from the avatar menu ("Profile"): **Profile** (name, edited inline
 
 The viewer page's notice is never silent for a person who should hear something: a browser sending Do Not Track / Global Privacy Control sees "Your browser asked not to be tracked, so nothing is recorded" (nothing is sent), and the owner or an editor opening their own deck sees a preview ("Preview: viewers see a notice here. Your own views aren't counted"). Bots and every other reason not to record stay silent.
 
+## Admin dashboard (`/admin`)
+
+For the platform owner only (`ADMIN_EMAILS`; everyone else sees the plain 404; a sign-in from the last 10 minutes is required for every page and action). Sections: **Overview** (range 7/30/90/365 days: sign-ups, how people sign in, active creators, decks made and shared, viewer visits, "Coming back", "Where people drop off" (the anonymous "tried the editor" step is shown as not countable), Pro list, effects used with Pro marked), **Money** (empty state: billing is not live), **Users** (search, filters, sort, pages, CSV; a person's page with History and actions), **Decks** (details only; "Open for support" asks for a reason and shows the title and slides for 15 minutes), **Audit**, **System** (emails, scheduled jobs, database, rate limits, errors, product events), **Access** (early-access list in the database, Pro list). Code: `lib/adminroutes.js` (gate and routes), `lib/adminstats.js`, `lib/adminlists.js`, `lib/adminactions.js`, `lib/adminsystem.js`, UI in `public/js/admin/`, `public/css/admin.css`. Effects counts are stored per deck on every edit (`lib/effects.js`); "Active" and "Coming back" use `activity_days`. Tests: `node scripts/test-admin.mjs` (in `npm test`); e2e `E2E_PORT=3611 node scripts/e2e.mjs admin` (screenshots `out/shots/AD-*.png`). Details: SECURITY.md.
+
 ## Viewer analytics, named links, email gate (beta, free)
 
 - **Analytics** per deck at `/e/<id>/analytics` (top bar button, and the deck card menu on the home grid): opens, unique viewers, median time, completion, a

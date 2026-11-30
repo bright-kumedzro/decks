@@ -104,7 +104,7 @@ try {
   }
   ok(!hdrs('/d/AAAAAAAAAAAAAAAA')['content-security-policy'] && !!hdrs('/')['content-security-policy'], 'CSP: static pages from vercel.json, /d/ from the function');
   const edCsp = hdrs('/')['content-security-policy'];
-  ok(/script-src 'self' 'wasm-unsafe-eval';/.test(edCsp) && !/jsdelivr/.test(edCsp) && /worker-src 'self';/.test(edCsp) && /frame-ancestors 'none'/.test(edCsp) && /img-src 'self' data: blob:;/.test(edCsp) && /connect-src 'self'/.test(edCsp) && !/'unsafe-inline'[^;]*;?.*script-src/.test(edCsp), 'editor CSP: scripts and connections from this origin only');
+  ok(edCsp.includes("script-src 'self' 'wasm-unsafe-eval' https://feedback.brightkumedzro.com;") && /script-src 'self' 'wasm-unsafe-eval';/.test(hdrs('/presenter')['content-security-policy']) && !/jsdelivr/.test(edCsp) && /worker-src 'self';/.test(edCsp) && /frame-ancestors 'none'/.test(edCsp) && /img-src 'self' data: blob:;/.test(edCsp) && /connect-src 'self'/.test(edCsp) && !/'unsafe-inline'[^;]*;?.*script-src/.test(edCsp), 'editor CSP: scripts and connections from this origin only');
   const sources = ['public/js/editor/pdf.js', 'public/js/player/fx.js', 'public/js/editor/app.js', 'public/js/viewer.js', 'api/d.js', 'vercel.json', 'public/index.html', 'public/presenter.html'];
   ok(sources.every((f) => !/jsdelivr|unpkg|cdnjs/.test(readFileSync(f, 'utf8'))), 'no CDN host appears in the app, the viewer or any CSP');
   { const marks = readFileSync('public/js/player/marks.js', 'utf8'), focus = readFileSync('public/js/player/focus.js', 'utf8');

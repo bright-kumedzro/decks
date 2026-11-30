@@ -37,7 +37,7 @@ export default async function handler(req, res) {
     const user = await currentUser(req);
     const deck = await getDeck(id, user);
     // a named link is its own grant: the viewer page set a short cookie naming it, and the link must still be on (checked here, per request)
-    const viaLink = deck && !access(deck, user) ? await grantFromCookie(req, id) : null;
+    const viaLink = deck && !deck.taken_down_at && !access(deck, user) ? await grantFromCookie(req, id) : null;
     const role = access(deck, user) || (viaLink ? 'view' : null);
     if (!role) return gone(res);
     if (!(await ensureRefs(deck)).includes(m[1])) return gone(res);   // not named by the deck any more (or never)

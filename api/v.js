@@ -15,6 +15,7 @@ import { viewGrant, gateCookie, cleanGateEmail } from '../lib/links.js';
 import { startVisit, addEvents, forgetVisitor, unsubscribe } from '../lib/viewlog.js';
 import { authPage } from '../lib/pages.js';
 import { audit } from '../lib/audit.js';
+import { logError } from '../lib/errlog.js';
 
 export default async function handler(req, res) {
   try {
@@ -41,6 +42,7 @@ export default async function handler(req, res) {
   } catch (e) {
     if (e?.status) return json(res, e.status, { error: e.message });
     console.error('view error', e?.code || e?.message || 'unknown');
+    logError('viewer-api', 503, e);
     return json(res, 503, { error: 'unavailable' });
   }
 }

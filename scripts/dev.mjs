@@ -119,7 +119,10 @@ function applyHeaders(pathname, res) {   // vercel.json headers, so the dev serv
 }
 function serveStatic(base, pathname, res) {
   const f = resolveStatic(pathname);
-  if (!f) { res.statusCode = 404; return res.end('not found'); }
+  if (!f) {   // like Vercel: an unknown address gets public/404.html (the same page the admin dashboard shows everyone it is not for)
+    res.statusCode = 404; res.setHeader('Content-Type', MIME['.html']); res.setHeader('Cache-Control', 'no-store');
+    const nf = join(root, 'public', '404.html'); return res.end(existsSync(nf) ? readFileSync(nf) : 'not found');
+  }
   res.setHeader('Content-Type', MIME[extname(f)] || 'application/octet-stream');
   applyHeaders(pathname, res);
   res.setHeader('Cache-Control', 'no-store');

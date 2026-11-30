@@ -848,3 +848,8 @@ body:has(.present-root) .tools { display: none; }
 .sh-mode-l { font-size: 12.5px; color: var(--soft); font-weight: 600; }
 .acct-v .sel-btn { min-width: 250px; }
 @media (max-width: 640px) { .acct-v .sel-btn { min-width: 0; width: 100%; } }
+
+/* ---- Feedback widget hooks (js/feedback-embed.js): stay clear of the tool switch, toasts and the filmstrip; lifted above the bottom bar on phones; hidden over dialogs, menus and present mode ---- */
+:root { --feedback-offset: 16px; --feedback-launcher: block; }
+@media (max-width: 640px) { :root { --feedback-offset: 84px; } }
+:root:has(.present-root), :root:has(dialog[open]), :root:has(.menu-layer) { --feedback-launcher: none; }

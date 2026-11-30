@@ -27,13 +27,13 @@ export async function api(method, path, body, headers = {}) {
 }
 
 /* name: what others see (the chosen name, else a guess from the address); nameSet: the person confirmed one; nameStep: 'required' | 'offer' | null (lib/names.js); guess: the prefill */
-export const account = { email: null, owner: false, configured: true, known: false, google: false, name: '', nameSet: false, nameStep: null, guess: '' };
+export const account = { email: null, owner: false, admin: false, configured: true, known: false, google: false, name: '', nameSet: false, nameStep: null, guess: '' };
 const listeners = new Set();
 export const onAccount = (f) => { listeners.add(f); return () => listeners.delete(f); };
 export async function refreshAccount() {
   try {
     const m = await api('GET', '/api/auth/me');
-    account.email = m.email || null; account.owner = !!m.owner; account.configured = m.configured !== false; account.google = !!m.google; account.known = true;
+    account.email = m.email || null; account.owner = !!m.owner; account.admin = !!m.admin; account.configured = m.configured !== false; account.google = !!m.google; account.known = true;
     account.name = m.name || ''; account.nameSet = !!m.nameSet; account.nameStep = m.nameStep || null; account.guess = m.guess || '';
     try { if (account.email) localStorage.setItem('decks:me', account.email); else localStorage.removeItem('decks:me'); } catch {}
   } catch {
@@ -93,7 +93,7 @@ export function signInDialog({ reason = '', next = '' } = {}) {
         const pkBtn = el('button', { class: 'btn', type: 'button', id: 'si-passkey', onclick: async () => {
           stopPasskey(); pkBtn.disabled = true; status.className = 'muted small'; status.textContent = 'Waiting for your passkey…';
           try { await signInWithPasskey(); status.textContent = 'Signed in.'; if (!(await signedIn())) pkBtn.disabled = false; }
-          catch (err) { pkBtn.disabled = false; if (err.cancelled) { status.textContent = ''; startConditional(); } else { status.className = 'err small'; status.textContent = err.status === 429 ? 'Too many tries. Wait a little and try again.' : 'That passkey did not work. Try again, or use the email code.'; startConditional(); } }
+          catch (err) { pkBtn.disabled = false; if (err.code === 'suspended') { status.className = 'err small'; status.textContent = 'This account is unavailable. Contact contact@brightkumedzro.com.'; } else if (err.cancelled) { status.textContent = ''; startConditional(); } else { status.className = 'err small'; status.textContent = err.status === 429 ? 'Too many tries. Wait a little and try again.' : 'That passkey did not work. Try again, or use the email code.'; startConditional(); } }
         } }, el('span', { class: 'pk-ic', 'aria-hidden': 'true' }), el('span', { text: 'Sign in with a passkey' }));
         methods.push(pkBtn);
       }
@@ -119,7 +119,7 @@ export function signInDialog({ reason = '', next = '' } = {}) {
         const c = input.value.replace(/\D/g, ''); if (c.length !== 6 || busy) return;
         busy = true; status.className = 'muted small'; status.textContent = 'Checking…';
         try { await api('POST', '/api/auth/code', { email, code: c }); status.textContent = 'Signed in.'; if (!(await signedIn())) { busy = false; } }
-        catch (err) { busy = false; status.className = 'err small'; status.textContent = err.status === 429 ? 'Too many tries. Wait a little and try again.' : 'That code did not work. Check it, or send a new one.'; input.select(); }
+        catch (err) { busy = false; status.className = 'err small'; if (err.body?.error === 'suspended') { status.textContent = 'This account is unavailable. Contact contact@brightkumedzro.com.'; return; } status.textContent = err.status === 429 ? 'Too many tries. Wait a little and try again.' : 'That code did not work. Check it, or send a new one.'; input.select(); }
       };
       input.addEventListener('input', () => { input.value = input.value.replace(/[^\d ]/g, ''); if (input.value.replace(/\D/g, '').length === 6) submit(); });
       const resend = el('button', { class: 'btn', type: 'button', id: 'si-resend', text: 'Send a new code', onclick: async () => {

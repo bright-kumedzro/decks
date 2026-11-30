@@ -60,8 +60,9 @@ export function initHome({ root, go, onNew, onImport, onShare, onAnalytics, toas
     const badges = [];
     if (d.general === 'link_view') badges.push(el('span', { class: 'dc-b', title: 'Anyone with the link can view' }, Object.assign(el('span', { class: 'dc-bi', 'aria-hidden': 'true' }), { innerHTML: GLOBE }), 'Link'));
     else if (d.shared) badges.push(el('span', { class: 'dc-b', title: 'Shared with people' }, Object.assign(el('span', { class: 'dc-bi', 'aria-hidden': 'true' }), { innerHTML: PEOPLE }), 'Shared'));
+    if (d.takenDown) badges.splice(0, badges.length, el('span', { class: 'dc-b', title: 'This deck was taken down. Contact contact@brightkumedzro.com to ask why.' }, 'Taken down'));
     const sub = d.access === 'owner' ? `Edited ${ago(d.updated)}` : `${d.owner} · ${d.access === 'edit' ? 'Can edit' : 'Can view'}`;
-    const a = el('a', { class: 'dc-main', href, 'aria-label': `${d.title}. ${sub}${d.shared ? '. Shared' : ''}`, onclick: (e) => { if (edit && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) { e.preventDefault(); go(href); } } },
+    const a = el('a', { class: 'dc-main', href, 'aria-label': `${d.title}. ${sub}${d.takenDown ? '. Taken down' : d.shared ? '. Shared' : ''}`, onclick: (e) => { if (edit && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) { e.preventDefault(); go(href); } } },
       el('span', { class: 'dc-cover' }, cover), el('span', { class: 'dc-t' }, el('b', { text: d.title }), el('span', { class: 'muted small', text: sub })));
     const more = el('button', { class: 'ib dc-more', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Actions for ${d.title}`, onclick: (e) => menu(e.currentTarget, d) });
     more.innerHTML = MORE;

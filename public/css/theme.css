@@ -51,3 +51,16 @@
 .theme-toggle .moon { display: none; }
 :root[data-theme='light'] .theme-toggle .sun { display: none; }
 :root[data-theme='light'] .theme-toggle .moon { display: block; }
+
+/* Scrollbars: the real, native ones, quietly themed (thin, rounded thumb, transparent track), for the page and every container that scrolls. Defined once on the theme tokens, so light and
+   dark both follow. The public viewer's stage (body.dk-page) and forced-colors mode keep the system's own. */
+:root:not(:has(.dk-page)) { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+:root:not(:has(.dk-page)) * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+:root:not(:has(.dk-page)) ::-webkit-scrollbar { width: 10px; height: 10px; }
+:root:not(:has(.dk-page)) ::-webkit-scrollbar-track, :root:not(:has(.dk-page)) ::-webkit-scrollbar-corner { background: transparent; }
+:root:not(:has(.dk-page)) ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; min-height: 36px; min-width: 36px; }
+:root:not(:has(.dk-page)) ::-webkit-scrollbar-thumb:hover { background: var(--faint); background-clip: content-box; }
+@media (forced-colors: active) {
+  :root, :root * { scrollbar-width: auto !important; scrollbar-color: auto !important; }
+  ::-webkit-scrollbar, ::-webkit-scrollbar-thumb, ::-webkit-scrollbar-track { all: unset; }
+}

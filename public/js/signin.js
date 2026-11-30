@@ -45,6 +45,7 @@ go.addEventListener('click', async () => {
     const r = await fetch('/api/auth/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) { finish(); return; }
+    if (j.error === 'suspended') { err.textContent = 'This account is unavailable. Contact contact@brightkumedzro.com.'; return; }
     err.textContent = 'This link has expired or was already used. Sign in again to get a new one.';
   } catch { err.textContent = 'Could not reach the server. Check your connection and try again.'; }
   go.disabled = false;
